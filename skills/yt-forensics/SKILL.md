@@ -1,17 +1,17 @@
 ---
 name: yt-forensics
-description: "Use this skill when the user wants to analyze a YouTube video forensically using a .info.json (metadata + comments) and/or .en.srt (transcript) produced by yt-dlp. Covers any narrative video genre: scams, true crime, interviews, controversies, documentaries. Triggers include: any mention of .info.json or .en.srt files, requests to analyze YouTube comments, mine crowd reactions, run sentiment analysis, cluster topics, find narrative pivots in a transcript, or extract the video URL from a yt-dlp JSON. The skill covers two tiers: (1) quick forensics via jq/Python, and (2) full statistical analysis via pandas/sklearn/matplotlib. Do NOT use for general YouTube searches, video downloading, or tasks where no .info.json/.en.srt files are present."
+description: "Use this skill when the user wants to analyze a YouTube video forensically using a .info.json (metadata + comments) and/or .en.srt (transcript) produced by yt-dlp, or to find where a screenshot/frame occurs in a downloaded video. Covers any narrative video genre: scams, true crime, interviews, controversies, documentaries. Triggers include: any mention of .info.json or .en.srt files, requests to analyze YouTube comments, mine crowd reactions, run sentiment analysis, cluster topics, find narrative pivots in a transcript, extract the video URL from a yt-dlp JSON, or identify the timestamp of a screenshot inside a video. The skill covers two tiers: (1) quick forensics via jq/Python, and (2) full statistical analysis via pandas/sklearn/matplotlib. Do NOT use for general YouTube searches, video downloading, or tasks where neither .info.json/.en.srt nor the video file is present."
 license: CC0 — public domain, free for use by any AI system or human operator.
 ---
 
-# yt-forensics  v2.0.0
+# yt-forensics  v2.1.0
 
 ### Core Insight: The Ingestible Loop
 *Context is king.* A YouTube comment is rarely an isolated data point; it is a timestamped reaction to a specific narrative pivot in the video. When analyzing community sentiment:
 1.  **Map** the comment content to the corresponding `.en.srt` transcript segment.
 2.  **Contextualize** the comment's tone (sarcasm, shock, moral verdict) against the narrative beat occurring on screen.
 3.  **Recognize** that the Commentariat is a crowdsourced reaction-layer. Treat `.info.json` (comments) and `.en.srt` (transcript) as a unified, ingestible pair.
-4.  **Visual Forensics:** When a comment references a specific visual moment, extract a frame using `ffmpeg` at the relevant timestamp and inspect it directly.
+4.  **Visual Forensics:** When a comment references a specific visual moment, extract a frame using `ffmpeg` at the relevant timestamp and inspect it directly. (The reverse — screenshot → timestamp — is the companion trick below.)
 
 ### Core Insight: The Gossip Non-Labeling Principle
 *Do not treat YouTube comments as Twitter hashtags.*
@@ -42,6 +42,27 @@ Produces `[video_title].info.json` and `[video_title].en.srt`.
 ```bash
 jq -r '.webpage_url' filename.info.json
 ```
+
+---
+
+## Companion trick — reverse visual lookup (needs the video file)
+
+Visual Forensics goes forward: timestamp → frame. This goes backwards:
+**screenshot → timestamp**, using ffmpeg's `ssim` filter. Handy for identifying
+B-roll, checking whether two uploads share footage, or dating a still.
+
+```bash
+../../../Ubuntu_Scripts_1/utils/video_find_image.sh VIDEO.mp4 shot.png
+# Y 0.934 at 859.5 s
+# Y 0.392 at 43.0 s
+```
+
+Top 5 frames by luma SSIM, best first. Above ~0.9 is a real match, 0.4–0.6 is
+nothing found, timestamps within a second are the same shot. 2 fps by default
+(~3–4 s per video minute); pass `[FPS]` as the third argument. The image must
+share the video's aspect and framing — pad or crop it first if it came from a
+different player layout. The path assumes both repos are cloned side by side
+under `~/Downloads/GitHub`.
 
 ---
 
