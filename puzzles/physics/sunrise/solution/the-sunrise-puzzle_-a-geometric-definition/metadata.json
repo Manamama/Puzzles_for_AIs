@@ -1,0 +1,5 @@
+{
+  "name": "The Sunrise Puzzle: A Geometric Definition",
+  "description": "An interactive explainer for the classic physics puzzle, defining sunrise as a function of geometry and rotation, not light's travel time.",
+  "requestFramePermissions": []
+}
