@@ -7,11 +7,19 @@ description: Field-tested tricks, pitfalls, and error-handling logic for operati
 
 Use `colab skill | glow`  or `colab readme`  to learn the official basics first — this skill assumes that base knowledge and covers what it doesn't.
 
-version 3.1.0
-# 3.1.0  2026-11-27  Multi-account profiles: `HOME=~/.config/colab-cli/G0N` selects the token *and*
-#                    the state; per-profile SSH-key trap (`colab ssh` exits 2 with no `~/.ssh`);
-#                    `--config` relocates only sessions.json, not the credential; the old
-#                    `cp token_G0*.json token.json` ritual is dead since the keyring move.
+version 3.2.0
+# 3.2.0  2026-12-12  Keyring reality: since 0.7.6 the OAuth token is one OS-keyring entry
+#                    (service `google-colab-cli`, user `oauth_token`), per-USER not per-HOME,
+#                    so the HOME-per-profile selector cannot switch accounts; label vs
+#                    attributes; supported switching = `colab logout` or `--auth=adc` with
+#                    `GOOGLE_APPLICATION_CREDENTIALS`; `colab_me` 2.6.0 parks accounts under
+#                    `google-colab-cli-<email>` and swaps (park-before-delete).
+#                    Also: `colab ssh --force` (0.8.1) is upstream's own version of the
+#                    `!pkill -f "^sshd: root"` ritual — same kernel channel, same effect.
+# 3.1.0  2026-11-27  SUPERSEDED by 3.2.0: multi-account `HOME=~/.config/colab-cli/G0N`.
+#                    That only ever moved sessions.json; it never changed the token. Kept
+#                    for the two observations that still hold: `--config` relocates only
+#                    sessions.json, and `colab ssh` needs a key in the *effective* `~/.ssh`.
 # 3.0.0  2026-11-23  google-colab-cli 0.8.0: `colab console` removed (history + migration table),
 #                    one-SSH-session-per-runtime / 429 / ControlMaster section, `colab_me` wrapper
 #                    updated (no port-forward, `colab ssh` + reattach loop), exec `--timeout` default,
@@ -45,98 +53,103 @@ gcloud auth application-default login
 colab --auth=adc whoami
 ```
 
-## Several Google Accounts: One `$HOME` per Profile (verified 2026-11-27)
+## Several Google Accounts: One Live Token, Keyed by Email (verified 2026-12-12)
 
-`colab` keeps **both** its credential and its state under `~`, so `$HOME` *is* the account
-selector — no plugin, no env var of the CLI's own, no rewriting of secrets:
+Since **PR #182** (merged 2026-10-29, first shipped in **0.7.6**) the OAuth2 token lives in
+the OS keyring under **hard-coded names**:
 
-| what | where | follows `$HOME`? |
+| what | value | follows `$HOME`? |
 |---|---|---|
-| OAuth token | `~/.local/share/python_keyring/keyring_pass.cfg` (service `google-colab-cli`, key `oauth_token`) | yes |
-| sessions + local names | `~/.config/colab-cli/sessions.json` | yes |
-| history / log / settings | `~/.config/colab-cli/{history/,colab.log,settings.json}` | yes |
+| vault | OS keyring (GNOME Keyring / macOS Keychain / Windows Credential Locker) | **no** — per user |
+| service | `google-colab-cli` (`auth.py:60`, module constant, no flag/env) | no |
+| username | `oauth_token` | no |
+| fallback vault (no SecretService) | `~/.local/share/python_keyring/keyring_pass.cfg`, plaintext | yes |
+| legacy token file | `~/.config/colab-cli/token.json` — read only when the keyring holds *nothing*, then migrated in and `rm`'d | yes |
+| sessions / history / settings | `~/.config/colab-cli/{sessions.json,history/,colab.log,settings.json}` | yes |
 
-So one directory per account, used as that account's `HOME`:
+Consequences, all measured on a GNOME/SecretService desktop:
+
+- **`HOME=~/.config/colab-cli/G0N colab …` no longer selects an account.** Generation 3.1.0
+  of this skill claimed it did; that held only for the plaintext file backend. On a desktop
+  every profile reads the same entry, so `G01`, `G02`, `G03` all report one email.
+- **`--config FILE` moves `sessions.json` only** (0.8.1 also forwards it into the `colab ssh`
+  ProxyCommand child). Three `--config` files still show one identity — run that three-way
+  `colab --config … whoami` before believing any profile story.
+- **The label is not the key.** A SecretService item is `attributes` (the index: `service`,
+  `username`, `application=Python keyring library`) + `label` (display only) + `secret`.
+  Lookups are `search_items({service, username})`, so renaming the label changes nothing,
+  and two items sharing the attributes cannot coexist meaningfully — `create_item(...,
+  replace=True)` on write, first match on read. Any per-account scheme has to vary the
+  service string, the username, or the backend.
+- **`HOME=…` also relocates Python's user site-packages**: a `pip --user` install of
+  google-colab-cli vanishes from the profile (`ModuleNotFoundError: No module named
+  'colab_cli'`). If you isolate state via HOME anyway, pin `PYTHONUSERBASE`, and give the
+  profile an `.ssh` or `colab ssh` exits 2 (`no SSH public key found in ~/.ssh/`).
+
+### The two supported ways to have a second account
+
+1. **`colab logout`, then sign in again.** Upstream's answer (README: *"sign out or switch
+   accounts"*, PR #266). One live token by design; the previous token is deleted, so switching
+   back costs another browser round-trip.
+2. **`--auth=adc` with one ADC file per account.** Google's own mechanism, and the only one
+   that is per-process rather than per-user:
+
+   ```bash
+   # once per account: its own gcloud config dir => its own ADC file
+   CLOUDSDK_CONFIG=~/.config/colab-cli/gcloud-work \
+     gcloud auth application-default login \
+       --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
+
+   # then anywhere, nothing shared to protect:
+   GOOGLE_APPLICATION_CREDENTIALS=~/.config/colab-cli/gcloud-work/application_default_credentials.json \
+     colab --auth=adc whoami
+   ```
+
+   `GOOGLE_APPLICATION_CREDENTIALS` is the **first** entry in ADC's search order, so it
+   overrides `~/.config/gcloud/application_default_credentials.json` without touching it.
+   ADC is per-user, *not* per `gcloud config configuration`, which is why the login step
+   needs its own `CLOUDSDK_CONFIG` instead of `gcloud config configurations activate`.
+
+### What `colab_me` does instead (keyring swap, wrapper 2.6.0+)
+
+`Ubuntu_Scripts_1/utils/colab_exec_wrapper.sh` implements option 1 without the re-login: it
+keeps exactly one **live** token (what `colab` demands) and parks the rest under
+`google-colab-cli-<email>`, which the CLI never queries.
 
 ```bash
-mkdir -p ~/.config/colab-cli/G03
-HOME=~/.config/colab-cli/G03 colab --auth=oauth2 whoami   # log that account in — once
-HOME=~/.config/colab-cli/G03 colab whoami                # verify: prints the account email
-HOME=~/.config/colab-cli/G03 colab sessions              # that account's sessions only
+colab_me                        # keep whatever is live
+colab_me other@gmail.com        # park the live token, promote that account
+colab_me other@gmail.com gpu    # same, GPU session
 ```
 
-It composes with `colab_me`, which is only an alias that runs the wrapper:
+The invariant and the order that protects it:
 
-```bash
-HOME=~/.config/colab-cli/G03 colab_me gpu
-```
+- exactly **one** item may carry `service=google-colab-cli` + `username=oauth_token`; parked
+  ones differ in `service` (`google-colab-cli-someone@gmail.com`) and are invisible;
+- **park before delete** — the parked copy is the only remaining copy of the outgoing
+  account's refresh token (access tokens expire hourly and are re-minted from it);
+- refuse to switch when the live token's owner is unknown (`colab whoami` unreachable) or the
+  keyring is unreadable: "no email" and "no keyring" must never be read as "no token", which
+  is how a careless swap silently discards an account;
+- parked names are **emails**, never `G01`-style nicknames — the address is the only identity
+  the CLI can report, so a nickname would never match a parked entry (the wrapper rejects one
+  with exit 64 rather than silently re-prompting for a login every run).
 
-Name **exactly one** profile. `HOME=~/.config/colab-cli/G0*` is not a selector: with
-several matches only the first word is taken as the assignment and the rest are parsed as
-the command name, so it fails instead of picking one.
+Deliberately accepted trade-offs: `sessions.json` stays shared, so a runtime created under one
+account shows up under another as `[?]` and blocks `colab new` with 412 (see the 412 section);
+and `colab logout` now deletes only the live entry — parked accounts survive it. The legacy
+`token.json` path is still useful once per account: with the live slot empty, drop a saved
+token there and the next run migrates it into the live entry, which the wrapper then parks
+under that email on the following switch.
 
-**Why the prefix form is safe.** `HOME=…` applies to that command's environment only, not
-to the current shell, so tilde expansion on the same line still uses your real `~`. That is
-what keeps `colab_me`'s `bash ~/Downloads/…/colab_exec_wrapper.sh` resolvable while the
-child runs under the profile. Everything *inside* that child — `colab` itself and whatever
-the wrapper shells out to — sees the profile as `$HOME`.
-
-The nesting looks odd but is correct: `HOME=~/.config/colab-cli/G03` makes that profile's
-own CLI state `<profile>/.config/colab-cli/`, i.e.
-`~/.config/colab-cli/G03/.config/colab-cli/sessions.json`.
-
-### The one thing a fresh profile lacks: the SSH key
-
-`colab ssh` (and `--proxy-mode`) resolves the key from `~/.ssh` — now the *profile's*
-`~/.ssh`. Missing there is fatal, not a fallback:
-
-```
-[colab] no SSH public key found in ~/.ssh/. Run `ssh-keygen -t ed25519` to generate one, or pass --identity.
-```
-
-(exit code 2, from `_resolve_pubkey`, which scans `id_ed25519.pub` then `id_ecdsa.pub`.)
-So a brand-new profile creates sessions and mounts Drive fine, then dies at the first
-`colab ssh` — which in `colab_me` is the *last* step, after `colab new` and both
-`drivemount` calls have already spent quota and Drive consent. Give each profile the key
-once, from the normal shell (absolute target — a relative one would chase the profile):
-
-```bash
-ln -s "$HOME/.ssh" ~/.config/colab-cli/G03/.ssh          # whole dir: key, config, known_hosts
-# or surgically:
-mkdir -p ~/.config/colab-cli/G03/.ssh
-ln -s "$HOME/.ssh/id_ed25519"     ~/.config/colab-cli/G03/.ssh/id_ed25519
-ln -s "$HOME/.ssh/id_ed25519.pub" ~/.config/colab-cli/G03/.ssh/id_ed25519.pub
-```
-
-`--identity` is `os.path.expanduser`-ed too, so `--identity ~/.ssh/id_ed25519` means
-`<profile>/.ssh/id_ed25519` — pass an absolute path if you use the flag.
-
-### What does *not* switch the account
-
-- **`--config PATH`** relocates only the session-state file (`sessions.json`), **not** the
-  token. Useful for parallel runs of one account; useless for switching accounts.
-- **`cp ~/.config/colab-cli/token_G0*.json ~/.config/colab-cli/token.json`** is dead. Since
-  the token moved into the keyring, `token.json` is the *legacy migration* path: read only
-  when the keyring has **no** token, saved into the keyring, then `rm`'d
-  (`_remove_legacy_token()`); on a normal run the keyring wins and the copied file is
-  deleted unread. A wrapper still printing that tip (the `colab_me` one does, as of 2.4.9)
-  is handing out a no-op.
-- **`--auth=adc`** is a different credential *source* (ADC / `gcloud auth
-  application-default login`), not a second profile.
-
-### Housekeeping
-
-- One profile = one account; ask the profile who it is with `HOME=… colab whoami`. Keep the
-  mapping in a local, uncommitted note — names like `G01` say nothing, and putting the
-  addresses in a shared file is how a convenience turns into a disclosure.
-- Each profile re-runs the update check (its own `settings.json`), so the first command per
-  profile per version is a second slower. Harmless.
-- Sessions are per profile, so the `[?]`-ghost and truncated-`sessions.json` traps described
-  later are per account: truncating one profile loses only that account's names.
-- The keyring file is **plaintext** (`keyrings.alt` file backend — Termux has no
-  SecretService), so each profile directory is a credential store: keep it `0700`, never
-  copy it into a repo, and remember that copying a `keyring_pass.cfg` between profiles
-  silently makes two profiles *the same account* rather than adding a new one.
+**Stop the session before switching accounts.** A runtime belongs to the account that created
+it, but `sessions.json` maps the *name* to an endpoint+token and is shared. Switch accounts
+with a live runtime and the next command resolves `session_1_gpu` to the previous account's
+VM: the backend answers 401/404, the CLI prints `Session '…' appears to be lost. Cleaning
+up.` and deletes the local record — while the VM keeps running and keeps holding *that*
+account's concurrent-session quota. That is the `[?]` ghost, now one account removed from
+where you can see it. Either `colab stop -s NAME` first, or create per-account names
+(`colab_me a@gmail.com` + `--config` per account) so the names never collide.
 
 ## Core Commands
 
@@ -206,9 +219,11 @@ A convenience alias may exist in `Ubuntu_Scripts_1/utils/aliases3.sh`:
 alias colab_me="bash ~/Downloads/GitHub/Ubuntu_Scripts_1/utils/colab_exec_wrapper.sh"
 ```
 
-Prefix it to act as another Google account: `HOME=~/.config/colab-cli/G03 colab_me gpu` —
-the alias body's `~` still resolves to the real home, the wrapper's children see the
-profile (see "Several Google Accounts" above).
+Select the account with an address argument (wrapper 2.6.0+): `colab_me someone@gmail.com
+[gpu]` parks the live keyring token and promotes that account; a bare `colab_me` keeps
+whatever is live (see "Several Google Accounts" above). The old
+`HOME=~/.config/colab-cli/G03 colab_me gpu` prefix does **not** change the account on a
+desktop with an OS keyring.
 
 `colab_me gpu` reuses a session named **`session_1_gpu`** if it is listed (a `colab sessions`
 grep decides this; `colab new` on a live session exits 1 with "Allocation refused
@@ -351,6 +366,30 @@ how a "stale" 429 outlasts the run that caused it. Find it with:
 ```bash
 ps -eo pid,args | grep -F 'colab ssh --proxy-mode -s NAME' | grep -v grep
 ```
+
+**Two halves, two fixes.** The 429 has a local half and a remote one, and they need
+different tools:
+
+| where the stale session lives | fix |
+|---|---|
+| a local process still holds the slot (frozen terminal, orphaned bridge) | kill it: the `ps … grep -F 'colab ssh --proxy-mode -s NAME'` probe above |
+| the *client* died and nothing local holds it (Termux killed, phone rebooted, laptop slept) | `colab ssh --force -s NAME` |
+
+`--force` arrived in **0.8.1** — the same release as the SSH 403 fix, so a wrapper that
+already demands >= 0.8.1 can rely on it. It is *not* a retry loop and not a reconnect: it
+runs `pkill -P $(pgrep -o -x sshd)` on the VM over the **kernel** channel
+(`ColabRuntime.execute_code`, the transport `colab exec` uses, so it needs no SSH slot)
+before the connection attempt. Children of the oldest `sshd` = every per-connection session;
+the listener itself survives, which is why it is safer than the hand-rolled
+`echo '!pkill -f "^sshd: root"' | colab exec` (that pattern also matches `root [priv]`
+monitors, and needs `set +H` beforehand or bash history-expands the `!`). It is wired into
+all three modes — interactive, `-- CMD` and `--proxy-mode` — so it frees a slot held by a
+dead tunnel too.
+
+| CLI | stale-slot recipe |
+|---|---|
+| >= 0.8.1 | `colab ssh --force -s NAME` (or `colab ssh -s NAME --force -- tmux`) |
+| <= 0.8.0 | `set +H` then `echo '!pkill -f "^sshd: root"' \| colab exec` |
 
 **One session, many channels.** Start the tunnel as an OpenSSH ControlMaster and open
 shells as channels over it (verified on Termux, OpenSSH 10.6):
