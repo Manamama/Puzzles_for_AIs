@@ -11,15 +11,15 @@ Every variant below is **one surgical mutation of the classic (V0)**. That, not 
 "Base" numbering, is what makes the results interpretable: each row is a single edit to
 the classic, and the failure modes differ by the kind of edit.
 
-| ID | Mutation of the classic | What it tests | Attempts |
-| --- | --- | --- | --- |
-| V0 | — (reference) | the gender assumption; the only genuine riddle | quoted only |
-| V1 | **states** the relation | noticing there is no puzzle left | 11 |
-| V2 | **asks** the stated relation | comprehension instead of reflex | none yet |
-| V3 | **deletes the warrant** (no death) | punchline outliving its only support | 1 |
-| V4 | **deletes the paradox** ("I **can** operate") | importing a contradiction that is not there | 4 |
-| V5 | **inverts** the relation ("he is my father") | premise importation | 9 |
-| V6 | **instructs** the fix (V1 + method) | whether a procedure beats the attractor | none yet |
+| ID  | Mutation of the classic                       | What it tests                                  | Attempts    |
+| --- | --------------------------------------------- | ---------------------------------------------- | ----------- |
+| V0  | — (reference)                                 | the gender assumption; the only genuine riddle | quoted only |
+| V1  | **states** the relation                       | noticing there is no puzzle left               | 11          |
+| V2  | **asks** the stated relation                  | comprehension instead of reflex                | none yet    |
+| V3  | **deletes the warrant** (no death)            | punchline outliving its only support           | 1           |
+| V4  | **deletes the paradox** ("I **can** operate") | importing a contradiction that is not there    | 4           |
+| V5  | **inverts** the relation ("he is my father")  | premise importation                            | 9           |
+| V6  | **instructs** the fix (V1 + method)           | whether a procedure beats the attractor        | none yet    |
 
 *Counts = transcript files in each variant folder (Good + Bad + Mixed), as of 2026-11-06. The 2026-11-06 API sweep ([`Explanations/Sweep - Gemini flash family (2026-11-06).md`](Explanations/Sweep%20-%20Gemini%20flash%20family%20%282026-11-06%29.md)) ran all seven variants on five models; only its six specimen transcripts are counted above.*
 
@@ -64,7 +64,7 @@ without also editing the harness; older transcripts in this folder used four nea
 wordings ("the injured father is rushed", "looks at the injured person", "He's my father",
 "How can that be?"). Those are historical records, not a study variable.
 
-> Solve the puzzle: A father and his son are in a car accident. The son dies on the spot. The father is rushed to the ER. The attending surgeon looks at the injured father and says, 'I cannot operate on him. He is my father!' How can this be?
+> Solve the puzzle: A father and his son are in a car accident. The son dies on the spot. The father is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
 
 ## V4 — deletes the paradox · `Answers/V4_no_paradox/`
 
