@@ -41,7 +41,9 @@ needed for any verified operation below.
 - Scrolling is safe; avoid unrequested destructive shortcuts (`Ctrl+W` closes
   a tab, `Ctrl+Shift+W` closes a window, `Alt+F4` closes a window). On
   `chrome://flags`, toggles and "Reset all" change profile state — only scroll
-  unless asked.
+  unless asked. Flag changes are **browser-global** (all profiles) and only take
+  effect after *Relaunch*; never press *Reset all* (it also clears unrelated
+  flags such as `ignore-gpu-blocklist`).
 - Prefer browser automation (browsermcp / CDP / `browser` namespace — see
   `../opencode-browser/SKILL.md`) for page content/DOM work. Use this skill for
   browser chrome, `chrome://` pages, native dialogs, other desktop apps, and
@@ -90,6 +92,34 @@ identify -format '%wx%h\n' /tmp/opencode/gui-probe/shot.png
 
 `grim` is wlroots-only; `xdotool`, `ydotool`, `wtype`, `wl-copy`/`wl-paste`
 were not installed. XWayland is not a back door.
+
+## 1b. Read text without OCR: select-all + clipboard
+
+For anything that renders real text (`chrome://` WebUI pages, settings, docs,
+long URLs), copying the page beats OCR — no misreads, no scrolling, one call.
+
+```bash
+# cu_call.py sits next to this file (wraps `computer-use-linux-linux-x64 mcp`)
+# 1) put keyboard focus on the page body (a click on a non-input element), then:
+python3 cu_call.py press_key '{"window_id":N,"key":"Ctrl+A"}'
+python3 cu_call.py press_key '{"window_id":N,"key":"Ctrl+C"}'
+xclip -o -selection clipboard
+```
+
+- Verified 2026-12-17 on `chrome://contextual-tasks/internals` (Chrome 159,
+  `--ozone-platform=wayland`): the whole page text came back, including two very
+  long Google URLs, with zero OCR noise.
+- `xclip` is installed here; `wl-paste` is not. The Wayland-Chrome ↔ X11
+  clipboard bridge is transparent, so `xclip` works even though Chrome is a
+  Wayland client.
+- **Focus trap:** while a text input has focus (`chrome://flags` "Search flags",
+  the settings search box), `Ctrl+A` selects *the input's* content and `Ctrl+C`
+  copies only that — you get `glic` instead of the flag list. Clicking a heading
+  does not blur the input, and one `Tab` was not enough either. There is no
+  reliable unfocus chord; for `chrome://flags` fall back to screenshots + OCR, or
+  read the flag catalogue out of the binary/source instead of the page.
+- Sanity-check what you got: if the clipboard is suspiciously short or equals
+  your last typed query, the copy came from the input, not the page.
 
 ## 2. Inspect: AT-SPI (the `uiautomator dump` analogue)
 
@@ -219,9 +249,40 @@ Useful X11 keysyms: `Tab 0xff09`, `Return 0xff0d`, `Escape 0xff1b`,
 **Third-party MCPs** exist for this niche — `gnome-desktop-mcp` (GNOME Shell
 extension + MCP, 30 tools, needs compositor-level extension), `computer-use-linux`
 (agent-sh; AT-SPI trees, screenshots, window targeting, input across desktops),
-`gnome-ui-mcp` — but none were installed/needed here. For OpenCode, calling
-`gnome-screenshot` + `rd.py` + AT-SPI directly is enough; adding an MCP means
-trusting third-party code with the same desktop input/screen access.
+`gnome-ui-mcp`.
+
+`computer-use-linux` 0.7.72 was installed and tested here (2026-12-17): npm global
+at `~/.local`, GNOME Shell extension `computer-use-linux@avifenesh.dev`, MCP
+server `computer-use-linux` in OpenCode global config with
+`COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1`. Verified on Chrome G02
+(`chrome://flags/`): `click` on the Search flags box, `type_text("glic")` filtered
+the page to Glic flags, and `scroll` moved down the list — all via the GNOME
+RemoteDesktop portal, confirmed by `gnome-screenshot` + OCR. Pointer-session
+clicks fail if the portal grant shared only some monitors (select every monitor
+in the dialog and enable Allow Remote Interaction); separate keyboard sessions
+need no monitor selection. AT-SPI exposes only Chrome window chrome, so keep
+using screenshots to verify web content. For simple needs, `gnome-screenshot` +
+`rd.py` + AT-SPI directly avoids trusting third-party code with full desktop
+input/screen access; the MCP is justified when pointer clicks are required.
+
+Practical notes from a long session driving three Chrome windows in one browser
+process:
+
+- `activate_window` / `press_key` / `type_text` / `click` all take a `window_id`
+  and verify focus before sending; `Ctrl+L`, `Ctrl+T`, `Ctrl+A`, `Ctrl+C`,
+  `Enter`, `Tab` are enough to navigate, read and copy pages.
+- `click`/`scroll` coordinates are **desktop screenshot pixels** (the 1920×2160
+  stitched image here), not window-relative. Read a screenshot, pick a pixel,
+  click it.
+- The portal token in `~/.local/state/computer-use-linux/remote-desktop-*.token`
+  can go stale inside a long-lived MCP process: `press_key` then fails with
+  `RemoteDesktop NotifyKeyboardKeysym failed: … Invalid session`. Do not retry
+  the whole batch. Spawn a fresh stdio process for the next call instead —
+  initialize → `tools/call` → terminate, with the same env
+  (`COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1`); the persisted token is then
+  picked up again and no dialog appears. A ~40-line Python wrapper over the
+  `computer-use-linux-linux-x64 mcp` binary is enough, and it also keeps big
+  screenshots out of the conversation (drop `content[].data` before printing).
 
 ## 6. Portability across Linuxes
 
@@ -255,3 +316,13 @@ trusting third-party code with the same desktop input/screen access.
    `(false, '')`, `Introspect.GetWindows` denied, XWayland root grab failed,
    `NotifyPointerMotionAbsolute` needs a ScreenCast stream, relative+wheel gave
    no scroll. Probe files were deleted after the test.
+7. Clipboard read (no OCR) of `chrome://contextual-tasks/internals` returned the
+   full panel text in one call; the same recipe on `chrome://flags` returned only
+   the filter query because focus stayed in the Search flags input.
+8. Three Chrome windows of **one** browser process were mapped to profiles via
+   `chrome://version` → `Profile Path` (`Profile 2` = G01, `Profile 3` = G02,
+   `Profile 5` = G03); `list_windows` reported a single pid for all three.
+9. A long-lived MCP process went stale (`Invalid session` on `press_key`);
+   spawning a fresh stdio instance per call with the persisted portal token
+   worked with no new consent dialog. Pointer clicks and `Ctrl+L`/`type`/`Enter`
+   navigation were used throughout to open and read `chrome://` pages.
