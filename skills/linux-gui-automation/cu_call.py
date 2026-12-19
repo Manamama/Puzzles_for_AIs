@@ -15,18 +15,33 @@ Usage:
     python3 cu_call.py list_windows '{}'
 
 Prints one JSON-RPC envelope on stdout; server diagnostics go to stderr.
-Set COMPUTER_USE_LINUX_BIN to override the binary path.
+Resolves `computer-use-linux` from PATH; set COMPUTER_USE_LINUX_BIN to override.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 
-DEFAULT_BIN = os.path.expanduser(
-    "~/.local/lib/node_modules/@avifen/computer-use-linux/npm/bin/"
-    "computer-use-linux-linux-x64"
-)
+
+def find_binary():
+    override = os.environ.get("COMPUTER_USE_LINUX_BIN")
+    if override:
+        return override
+    found = shutil.which("computer-use-linux")
+    if found:
+        return found
+    fallback = os.path.expanduser(
+        "~/.local/lib/node_modules/@avifen/computer-use-linux/npm/bin/"
+        "computer-use-linux-linux-x64"
+    )
+    if os.path.exists(fallback):
+        return fallback
+    raise SystemExit(
+        "cu_call.py: computer-use-linux not found on PATH; "
+        "set COMPUTER_USE_LINUX_BIN or install it."
+    )
 
 
 def main():
@@ -34,14 +49,17 @@ def main():
     args = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
     timeout = float(sys.argv[3]) if len(sys.argv) > 3 else 45.0
 
-    binary = os.environ.get("COMPUTER_USE_LINUX_BIN", DEFAULT_BIN)
+    binary = find_binary()
     env = os.environ.copy()
     env.setdefault("COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP", "1")
     bindir = os.path.dirname(binary)
-    env.setdefault("COMPUTER_USE_LINUX_INDICATOR_BIN",
-                   os.path.join(bindir, "computer-use-linux-indicator"))
-    env.setdefault("COMPUTER_USE_LINUX_COSMIC_HELPER",
-                   os.path.join(bindir, "computer-use-linux-cosmic"))
+    for var, name in (
+        ("COMPUTER_USE_LINUX_INDICATOR_BIN", "computer-use-linux-indicator"),
+        ("COMPUTER_USE_LINUX_COSMIC_HELPER", "computer-use-linux-cosmic"),
+    ):
+        candidate = os.path.join(bindir, name)
+        if var not in env and os.path.exists(candidate):
+            env[var] = candidate
 
     proc = subprocess.Popen(
         [binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
