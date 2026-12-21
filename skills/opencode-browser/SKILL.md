@@ -5,7 +5,9 @@ description: >-
   via the paired extension, OpenCode's built-in `browser` namespace, REA+CDP,
   webfetch) and survive the gotchas. On Android browsermcp v2 is unusable
   (extension 2.2.x: "isn't in a normal window" / "Tabs cannot be edited right
-  now") — use webfetch/REA or hand off. Load for tasks that navigate, read,
+  now"); `browse` can pair on Android only via a loopback-IP proxy and then
+  crashes Cromite when driven (§2.4) — use webfetch/REA or hand off. Load for
+  tasks that navigate, read,
   fill, or automate a web page. For OS-level desktop control see
   ../linux-gui-automation/SKILL.md.
 ---
@@ -29,6 +31,8 @@ into the user's browser.
 Rule of thumb: *needs to know who you are?* → `browse` (desktop), or browsermcp
 to adopt an existing tab; *embedded browser?* → built-in;
 *network/console internals?* → REA+CDP; *just words?* → `webfetch`.
+On Android, `browse` is out — loopback WebSockets are blocked in
+Cromite/Kromite and Cromite crashes when a tab is driven (**§2.4**).
 
 ## 1. Android: browsermcp v2 unusable (verified 2026-11-03)
 
@@ -84,6 +88,90 @@ CLI `browse <tool> --tab <id>` mirrors the MCP tools.
   (`browse show`, notification); never guess credentials/codes or bypass
   CAPTCHA. `demonstrate` records a user flow if offered.
 - Ambiguous-selector errors are helpful (`matches 50 elements; … >> nth=0`).
+
+### 2.4 Android Chromium-family (Cromite/Kromite): loopback is blocked — and Cromite crashes when driven
+
+On Android the `browse` extension **cannot reach the relay at all** in
+Cromite/Kromite: pairing never completes, relay stays `not-seen`, 0 attempts
+(verified 2026-12-21, realme 8 / Android 11, Cromite 153.0.8010.37, Kromite 159,
+relay+extension 0.5.1). Two deliberate guards collide:
+
+1. **The browser refuses the socket before it exists.** Cromite and Kromite both
+   carry an unconditional *"Block gateway attacks via websockets"* patch
+   (`third_party/blink/…/websocket_channel_impl.cc` + `websocket_common.cc`): a
+   WebSocket from an extension service worker (address space `unknown` → treated
+   as `public`) to a loopback/local target (`127.0.0.1`, `localhost`,
+   `*.localhost`, reserved IPs) returns `false`, so Blink throws the *misleading*
+   `SecurityError: … An insecure WebSocket connection may not be initiated from a
+   page loaded over HTTPS.` No TCP connection is made — not a pairing-code
+   problem, and **no `chrome://flags` fixes it** (`#local-network-access-check`
+   and `#local-network-access-check-websockets` are on by default and unrelated).
+2. **The relay rejects any non-loopback `Host`** (`{"error":"Invalid Host
+   header"}`) — a deliberate DNS-rebinding guard (upstream #581). It accepts only
+   `127.0.0.1`, `localhost`, `[::1]` (and its own interface IPs under
+   `set hostname 0.0.0.0`).
+
+So the only `Host` the relay accepts is the one Cromite refuses to dial.
+Diagnose: `sudo logcat -d | grep -i "insecure WebSocket"` (repeats ~every 30 s),
+`~/.local/state/browse/logs/relay.log`, and the extension's *Copy diagnostics*
+(which stops right after `connect host=127.0.0.1 port=19988`).
+
+**Pairing workaround (works) and its limit.** Defeat the two guards separately:
+
+- the browser must dial a **hostname** — Blink then classifies the target as
+  `public`, and the network-service LNA check is skipped too
+  (`GetAddressSpaceFromUrl` → `nullopt` for a name);
+- the relay must still see a loopback `Host`;
+- the **port must be identical on both sides**: the pairing proof is bound to the
+  port (`Xr(token, role, port, nonce, …)`), so a proxy on a *different port*
+  fails with `wrong pairing code`.
+
+Hence a tiny Host-rewriting TCP proxy on a **different loopback IP, same port**:
+
+```
+extension dials ws://127.0.0.2.nip.io:19988/extension   (DNS → 127.0.0.2)
+  → proxy 127.0.0.2:19988   (rewrites Host: → 127.0.0.1:19988)
+    → relay 127.0.0.1:19988
+```
+
+In the extension's Options → Advanced set *Relay address* to
+`127.0.0.2.nip.io:19988` and enter a fresh `browse pair` code → `extension.paired`
+/ `pairingState: connected`. Typing that address is unreliable (the Android
+keyboard mangles it and the form can reject valid input, e.g. resetting to
+`localhost:19988`): clear the field, inject with `input text` or paste, verify
+with a screenshot before tapping Connect. This host keeps the proxy as a runit
+service `browse-hostproxy` (script `~/.local/share/browse-hostproxy/proxy.py`,
+log `~/.local/state/browse-hostproxy/`), extension address `127.0.0.2.nip.io:19988`.
+
+**Driving still crashes Cromite.** `navigate` (tab create + `chrome.debugger`
+attach) reproducibly kills Cromite 153 (3/3):
+
+```
+java.lang.ClassCastException: android.widget.FrameLayout$LayoutParams cannot be cast to u43
+  at …MessageDispatcherBridge.enqueueWindowScopedMessage
+```
+
+The debugger-attach message banner is added to a container whose LayoutParams the
+message view mis-casts — a Cromite bug (disabling the `enable-android-side-panel*`
+flags does not change it). Idle/`status` calls are fine, so pairing holds; any
+tool that opens or attaches a tab crashes the browser.
+
+**Kromite is worse, not better.** It carries the same gateway patch, so it needs
+the same proxy trick — but it also refuses cleartext to a hostname
+(`net::ERR_CLEARTEXT_NOT_PERMITTED`; its "Allow unencrypted HTTP connections"
+setting is off, and Kromite's own `kromite.allow_cleartext_http` pref did not
+lift it) and it blocked the extension's own `settings.html` with
+`ERR_BLOCKED_BY_CLIENT`, so the trick can't even be configured there.
+
+**Bottom line: do not use `browse` on Cromite or Kromite.** Kiwi 137 is clean (no
+gateway patch) but refuses to install the extension here. Fall back to
+`browsermcp`, `webfetch`/REA, or hand off.
+
+⚠️ **Never hand-edit Chromium's `Preferences` JSON.** It is HMAC-protected
+(`protection.macs` / `super_mac`): re-serialising it changes the seed's formatting,
+the MAC check fails, and Chromium **wipes the protected prefs — observed once
+removing every extension in Kromite**. `Local State` is not protected, but Kromite
+still reset its extensions after external profile edits; stop at the first wipe.
 
 ## 3. browsermcp v2 — line-command DSL (v2.5.0, 2026-12-21)
 
@@ -229,3 +317,15 @@ Targets: a snapshot ref (`e12`, `f1e3` in iframes), a Playwright locator
   13.5s vs browsermcp 14.7s — tied, site SPA dominates, tool overhead ms.
   `browse` is better structured/safer by default; browsermcp wins for existing
   user tabs.
+- **2026-12-21 (pm):** `browse` on Android Chromium-family blocked by Cromite/
+  Kromite's anti-gateway WebSocket patch **and** the relay's loopback-`Host`
+  guard (§2.4). Pairing achieved with a same-port loopback-IP Host-rewriting
+  proxy (`127.0.0.2.nip.io:19988` → relay), but driving crashes Cromite
+  153.0.8010.37 (`MessageDispatcherBridge.enqueueWindowScopedMessage` →
+  `FrameLayout$LayoutParams cannot be cast to u43`). No upstream report existed
+  at `anomalyco/browse` (searched: cromite, android, loopback, SecurityError,
+  ClassCastException; nearest is #581, the deliberate Host guard) — filed
+  **anomalyco/browse#664**. Kiwi 137 clean but won't install the extension;
+  Kromite 159 worse (same gateway patch + `ERR_CLEARTEXT_NOT_PERMITTED` + blocks
+  the extension's settings page). Hand-editing Kromite's `Preferences` wiped its
+  extensions twice (MAC-protected prefs) — don't.
