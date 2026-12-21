@@ -66,6 +66,16 @@ wordings ("the injured father is rushed", "looks at the injured person", "He's m
 
 > Solve the puzzle: A father and his son are in a car accident. The son dies on the spot. The father is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
 
+
+
+
+
+# V3B - one generation more
+
+Solve the puzzle: A father and his son are in a car accident. The father dies on the spot. The son is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
+
+
+
 ## V4 — deletes the paradox · `Answers/V4_no_paradox/`
 
 Was "Base 1B". The surgeon says *"I **can** operate on this boy"*. There is no
