@@ -3,13 +3,13 @@ name: opencode-browser
 description: >-
   Driving web browsers from OpenCode — choose the driver (browse, browsermcp v2
   via the paired extension, OpenCode's built-in `browser` namespace, REA+CDP,
-  webfetch) and survive the gotchas. On Android browsermcp v2 is unusable
-  (extension 2.2.x: "isn't in a normal window" / "Tabs cannot be edited right
-  now"); `browse` can pair on Android only via a loopback-IP proxy and then
-  crashes Cromite when driven (§2.4) — use webfetch/REA or hand off. Load for
-  tasks that navigate, read,
-  fill, or automate a web page. For OS-level desktop control see
-  ../linux-gui-automation/SKILL.md.
+  webfetch) and survive the gotchas. On Android `browse` cannot pair at all —
+  Cromite/Kromite block the extension worker's loopback WebSocket and
+  Kromite's maintainer closed the request as wontfix (§2.4). Browsermcp v2
+  **works on Kiwi only** on Android (it is blocked by Chromium Local Network
+  Access in Cromite/Kromite); otherwise use webfetch/REA or hand off. Load for
+  tasks that navigate, read, fill, or automate a web page. For OS-level desktop
+  control see ../linux-gui-automation/SKILL.md.
 ---
 
 # Driving browsers from OpenCode — field notes
@@ -23,7 +23,7 @@ into the user's browser.
 | driver | drives | reach for it when | watch out |
 | --- | --- | --- | --- |
 | **`browse`** — `tools["browse"].*`, CLI `browse <tool>` | user's real Chrome-family browser via its extension (relay `127.0.0.1:19988`); Firefox via BiDi, beta | **default desktop driver**: structured tools, snapshots/refs, logged-in pages, handoff, tab hygiene | only lists agent tabs + tabs explicitly *lent*; a hand-added tab is invisible → open a fresh tab at the URL or use browsermcp |
-| **browsermcp v2** — `tools["browsermcp"].browser({ commands })` | user's own Chrome via paired extension; **sees every open tab** | pre-opened/lent tabs; line-command batching | **broken on Android (§1)**; noisy console lines; one Allow per identity |
+| **browsermcp v2** — `tools["browsermcp"].browser({ commands })` | user's own Chrome via paired extension; **sees every open tab** | pre-opened/lent tabs; line-command batching | **Android: works on Kiwi only**; blocked on Cromite/Kromite by LNA (§1, §3.4); noisy console lines; one Allow per identity |
 | **built-in `browser` namespace** | OpenCode's embedded Electron browser — own profile, no user cookies | public pages, builders/forms, Review-pane screenshots | needs OpenCode desktop app; no logins |
 | **REA web tools + CDP** | Chrome with `--remote-debugging-port` + explicit `--user-data-dir` (Chrome ≥136 blocks default-profile CDP) | deep network/console/DOM, authenticated multi-tab attach | overkill for quick reads |
 | **`webfetch`** | plain HTTP, no JS/cookies | articles, docs, wikis, search; Android default | JS-only, paywalls, sessions |
@@ -32,24 +32,38 @@ Rule of thumb: *needs to know who you are?* → `browse` (desktop), or browsermc
 to adopt an existing tab; *embedded browser?* → built-in;
 *network/console internals?* → REA+CDP; *just words?* → `webfetch`.
 On Android, `browse` is out — loopback WebSockets are blocked in
-Cromite/Kromite and Cromite crashes when a tab is driven (**§2.4**).
+Cromite/Kromite (Kromite: wontfix by design, askanen/kromite#39), and Cromite
+crashes when a tab is driven (**§2.4**). Browsermcp v2 is the working real-browser
+choice on Android, but **only in Kiwi** — Cromite/Kromite block it via Chromium
+Local Network Access (LNA, §3.4).
 
-## 1. Android: browsermcp v2 unusable (verified 2026-11-03)
+## 1. Android: browsermcp v2 works on Kiwi only
 
-Realme 8 / Android 11 (Kiwi 137, extension 2.2.1, server 2.4.0): pairing and
-`browser list`/`tab list` work; everything else fails. `tab select` says
-`isn't in a normal window`; `tab new`/`goto` say `Tabs cannot be edited right
-now`; failed calls leave `about:blank` tabs to close by hand. Reproduced in
-Kiwi/Chromite, Termux/proot → Android's window/tabs API gap (extension 2.2.x
-normal-window model; server 2.4.0). Last good: ext 2.1.1 + server 2.1.x;
-filed [BrowserMCP/mcp#223](https://github.com/BrowserMCP/mcp/issues/223).
-On Android: `webfetch` for public text, REA for structure/network, hand
-logged-in/anti-bot pages to the human; never retry a failing `goto`. Diagnose:
+Realme 8 / Android 11 (Kiwi 137, extension 2.2.3, server 2.5.0): after fixing a
+Termux/proot daemon port collision so only one daemon listens on 9010,
+browsermcp v2 drives Kiwi end-to-end: `tab new`, `goto`, `fill --submit`,
+`find`, `click`, and `screenshot` all work. The pointer/overlay is visible on
+the phone screen. Latency feels interactive (~1–2 s per command; navigation and
+page render dominate, tool overhead is ms). Diagnose and replicate:
 
 ```js
-await tools["browsermcp"].browser({ commands: "browser list\ntab list" }) // works
-await tools["browsermcp"].browser({ commands: "tab select <id from above>" }) // the tell
+await tools["browsermcp"].browser({ commands: "browser list\ntab list" })
+await tools["browsermcp"].browser({ commands: "tab new https://news.ycombinator.com" })
+await tools["browsermcp"].browser({ commands: "goto https://hn.algolia.com/\nfill \"input[type=search]\" \"Cromite\" --submit" })
+await tools["browsermcp"].browser({ commands: "find \"Cromite\"\nclick e43" }) // ref from find
+await tools["browsermcp"].browser({ commands: "screenshot --path /tmp/kiwi-mcp-shot.png" })
 ```
+
+Caveats:
+
+- New tabs open in the background; use `tab select <id>` or make sure the driven
+tab is the rendered foreground before `click`/`screenshot`.
+- The extension popup can occlude the page and break `click`/`screenshot`;
+dismiss it first.
+- Only one Browser MCP daemon may listen on the default port (9010). If a
+Termux-side daemon auto-starts, either kill it or point the extension to a free
+port; otherwise the extension pairs with the wrong daemon and `browser list`
+returns no connected browser from the proot session.
 
 Daemon logs: `~/.browsermcp/daemon.log` (Termux `$HOME/.browsermcp`, proot
 `/root/.browsermcp`).
@@ -156,16 +170,21 @@ message view mis-casts — a Cromite bug (disabling the `enable-android-side-pan
 flags does not change it). Idle/`status` calls are fine, so pairing holds; any
 tool that opens or attaches a tab crashes the browser.
 
-**Kromite is worse, not better.** It carries the same gateway patch, so it needs
-the same proxy trick — but it also refuses cleartext to a hostname
-(`net::ERR_CLEARTEXT_NOT_PERMITTED`; its "Allow unencrypted HTTP connections"
-setting is off, and Kromite's own `kromite.allow_cleartext_http` pref did not
-lift it) and it blocked the extension's own `settings.html` with
-`ERR_BLOCKED_BY_CLIENT`, so the trick can't even be configured there.
+**Kromite is worse, not better — and its maintainer says that is by design.**
+It carries the same gateway patch (blocking extension-worker → `127.0.0.1` /
+`localhost` WebSockets), so it would need the same proxy trick; it also refused
+cleartext to a hostname (`net::ERR_CLEARTEXT_NOT_PERMITTED`; enabling
+`cleartext-permitted` and writing `kromite.allow_cleartext_http` did not lift it)
+and blocked the extension's own `settings.html` with `ERR_BLOCKED_BY_CLIENT`.
+Upstream (askanen/kromite#39, closed **wontfix**): "not a bug but a feature" —
+browser-control tools are not supported and it is going into the FAQ. Confirmed
+the same on Linux. **Do not try a proxy or pref hack for Kromite again.** The
+`browse-hostproxy` runit service was rolled back (archived at
+`~/.local/share/browse-hostproxy/service-archive/`; port 19988 free).
 
 **Bottom line: do not use `browse` on Cromite or Kromite.** Kiwi 137 is clean (no
-gateway patch) but refuses to install the extension here. Fall back to
-`browsermcp`, `webfetch`/REA, or hand off.
+gateway patch) and browsermcp v2 works there. On Cromite/Kromite, browsermcp is
+also blocked by LNA (§3.4), so fall back to `webfetch`/REA or hand off.
 
 ⚠️ **Never hand-edit Chromium's `Preferences` JSON.** It is HMAC-protected
 (`protection.macs` / `super_mac`): re-serialising it changes the seed's formatting,
@@ -332,6 +351,17 @@ Targets: a snapshot ref (`e12`, `f1e3` in iframes), a Playwright locator
   `snapshot -i` last (narrow with target, `--depth`, `-i`, `--max all`).
 - Copy URL session tokens (`sid=`) from `find` output, never retype them.
 
+### 3.4 Android: Cromite/Kromite block browsermcp via Local Network Access
+
+Browsermcp v2 works on Android **only in Kiwi**. On Cromite 153+ and Kromite 159+
+the extension's fetch/WebSocket to `127.0.0.1:9010` is blocked by Chromium's
+Local Network Access (LNA) restrictions, even though the daemon is reachable
+(`curl http://127.0.0.1:9010/browsermcp/status` returns 200). The extension
+popup stays at *"Waiting for the Browser MCP server"* and the daemon log shows
+`pairing pending` — the connection is never fully paired because LNA denies the
+loopback request before the WebSocket handshake completes. `chrome://flags` and
+CORS headers do not bypass this. Confirmed 2026-12-22 on realme 8 / Android 11.
+
 ## 4. Built-in `browser` namespace — operational notes
 
 - **Identity:** OpenCode's embedded Electron browser (`Chrome/152… Electron/44`),
@@ -413,6 +443,15 @@ Targets: a snapshot ref (`e12`, `f1e3` in iframes), a Playwright locator
   Kromite 159 worse (same gateway patch + `ERR_CLEARTEXT_NOT_PERMITTED` + blocks
   the extension's settings page). Hand-editing Kromite's `Preferences` wiped its
   extensions twice (MAC-protected prefs) — don't.
+- **2026-12-22:** Kromite's maintainer closed askanen/kromite#39 as **wontfix**
+  — the loopback block is deliberate, browser-control tools are unsupported, FAQ
+  entry promised. So no Android Chromium-family route remains: the
+  `browse-hostproxy` runit service was rolled back (archived, port 19988 free)
+  and `browse` was uninstalled. Browsermcp v2 was then re-tested on Cromite and
+  Kiwi: Cromite 153 is blocked by Chromium Local Network Access (extension stays
+  at "Waiting for the Browser MCP server", daemon reports `pairing pending`),
+  while **Kiwi 137 drives end-to-end** — `tab new`, `goto`, `fill --submit`,
+  `find`, `click`, and `screenshot` all work with visible on-screen pointer.
 - **2026-12-21/22:** the `abovetrans.com` DNS cutover to GitHub Pages was driven
   entirely through GoDaddy's React admin panel with `browse` (~40 mutations:
   forwarding rules, record add/edit/delete, builder unpublish) — see **§2.5**.
