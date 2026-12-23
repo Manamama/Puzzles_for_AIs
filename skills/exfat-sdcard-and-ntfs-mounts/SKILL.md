@@ -80,6 +80,19 @@ power loss, battery pull) the card accumulates bitmap/directory inconsistencies
 until a real repairer runs. In practice the only reliable one in this chain is
 Windows `chkdsk X: /f` (§5).
 
+**Eject is not optional — and "no I/O for hours" does not replace it.** Removing
+the card while still mounted cuts power without the kernel's final sync /
+clean-unmount path and without flushing the card's write cache. exFAT has no
+journal to recover the ordering. Observed recurrence (Android 11, realme,
+Magisk): no phone crash at all; git operations finished **hours** before the
+card was pulled; the phone was never Ejected. The next Windows `chkdsk /f`
+still found volume-bitmap corruption plus 24 tiny lost chains (7.6 MiB) whose
+contents were old `.git` metadata from those earlier git runs. Do not blame a
+git bug for this — the missing unmount is the defect; git merely generated the
+metadata churn (see §4.7). On Android: Settings → Storage → SD card → Eject, or
+root `sm unmount` (card may stay in the slot); wait until safely removed. On
+the Linux host: unmount / Eject the USB reader before pulling it out.
+
 ---
 
 ## 3. What damage looks like — and FOUND.000 triage
@@ -108,6 +121,18 @@ file system. No further action is required.` ("Corruption in the volume bitmap"
 is metadata damage; 0 bad sectors means the card media is not necessarily
 failing — the trigger was the unclean reset.)
 
+A run that prints only `Corruption was found while examining the volume bitmap`
+can still leave a `FOUND.000` directory: lost chains are recovered into it.
+Runs are point-in-time snapshots, not proof of steady decay. Example: an initial
+repair recovered 1,008 lost chains (9.88 GiB) plus 4 cross-links; a later run
+after no crashes but one un-ejected removal found only bitmap corruption and
+24 lost chains (7.6 MiB) — all superseded `.git` metadata (`DIRC` index
+snapshots, `.git/config`, `packed-refs`, refs, `multi-pack-index`, pack
+idx/list). **WinPE/chkdsk clocks are often hours wrong, and exFAT carries no
+timezone in its timestamps** (Android-written mtimes can display +1 h on
+Linux). Do not order chkdsk events by its printed date/time; use git reflogs
+with epochs (§4.7) when correlating.
+
 **Do not assume FOUND.000 is junk.** Triage before deleting:
 
 ```bash
@@ -131,12 +156,27 @@ tree by exact size (±1) and SHA-256 content (sample, don't hash 200 GB blindly)
 If nothing matches, the lost chains are orphaned data; delete only after the
 triage. Git objects that are missing from a repo may live here.
 
+Lost chains are cluster-multiples, so trailing bytes after the logical end may
+be stale padding or previous data. A `.CHK` beginning `DIRC` with an old entry
+count, or a `.git/config` naming a repository, is usually a superseded temporary
+from a lockfile/rename cycle (`index.lock` → `index`), not a recovery copy to
+copy over the live file. Compare against live repo state and `git fsck` first.
+
 ---
 
 ## 4. Git on exFAT / FUSE — the recurring failures
 
-Running `git pull`/`git status` on an exFAT working tree combines three traps.
-Audit any directory with the bundled script:
+**Git often works on exFAT for the happy path** (fetch, clone, pull, builds),
+because exFAT under Linux/Android FUSE is POSIX-ish enough for normal
+open/read/write/rename. That does not make it a safe home for a live worktree:
+the traps below break particular commands and any unclean unmount turns git's
+temp+rename/unlink churn into lost chains. `git fetch` does not inspect the
+worktree (so it usually succeeds even when `git pull` refuses); a build needs
+only regular read/write files and usually ignores missing symlinks/modes.
+`git pull` succeeds when local changes do not overlap incoming ones; if a repo
+with stale index/type probes refuses, moving it aside and cloning fresh (after
+setting the flags below) is a valid rescue. Audit any directory with the
+bundled script:
 
 ```bash
 scripts/exfat_git_check.sh /path/to/card/GitHub /path/to/other/repo
@@ -224,6 +264,55 @@ sudo git -c core.fileMode=false -c core.symlinks=false -c pull.rebase=false pull
 (If a pull leaves the worktree dirty, `git restore .` then retry. Never resolve
 this with a loop of `mv`/`chmod`/`cp` — that is re-implementing the filesystem.)
 
+Apply the three flags to **submodules too** (each `.git` file/dir has its own
+config; for gitlink submodules under `.git/modules/...`, run `git -C <submodule>
+config --local`). Flags fix phantom mode/type/case churn but do not restore
+missing tracked files from earlier corruption. Optional durability hardening:
+`git config core.fsync all` (or `added,reference,derived-metadata`) makes git
+`fsync` index/refs/pack metadata before finishing; it is slower on SD cards and
+still no substitute for Eject.
+
+### 4.7 Git reflogs as an operation timeline (and read-only health checks)
+
+Git keeps no general command log, but ref updates are recorded in
+`.git/logs/HEAD` and `.git/logs/refs/...`:
+
+```bash
+git -C <repo> reflog --date=iso -n 10
+git -C <repo> reflog show --all --date=iso
+git -C <repo> log -g --date=iso
+```
+
+Each entry has old/new SHA, committer name/email, epoch + timezone and reason
+(`clone: from <url>`, `pull: Fast-forward`, `reset: moving to HEAD`,
+`checkout: moving from ...`, `commit: ...`, fetch/remote-ref updates). It is
+excellent for matching filesystem damage to what was written just before: in
+the un-ejected card case above, old `.git` metadata in `FOUND.000` matched
+reflog timestamps for a fetch, clone and pull on the same repositories.
+
+Caveats:
+
+- Not a full audit log: reads (`status`, `diff`, `log`), failed commands, and
+  path restores (`git restore`, `git checkout -- file`) leave no reflog entry.
+- Reflogs expire with `git gc` (`core.reflogExpire`); absence means pruned or
+  disabled (`core.logAllRefUpdates`), not proof nothing happened.
+- Committer identity may be an env default (`root@localhost`, CI/agent name).
+- `.git/FETCH_HEAD` lists the last fetch's refs/SHAs/URLs with no timestamp;
+  file mtimes shift across Android/Linux exFAT timezone handling and broken
+  RTCs. Prefer the reflog's explicit timestamp.
+
+Read-only checks on a mounted card (avoid refreshing/writing `.git/index`):
+
+```bash
+GIT_OPTIONAL_LOCKS=0 git -C <repo> status --porcelain
+git -C <repo> fsck --connectivity-only --no-dangling
+# find stale locks only after confirming no git process; never delete blindly
+find <repo>/.git -name '*.lock'
+```
+
+On Android `/storage/<UUID>`, reads work unprivileged; any writing git command
+needs `sudo` because of the FUSE ownership rule (see reference).
+
 ---
 
 ## 5. Repair toolboxes
@@ -232,12 +321,27 @@ this with a loop of `mv`/`chmod`/`cp` — that is re-implementing the filesystem
 
 | Platform | Tool | Notes |
 |---|---|---|
-| Windows | `chkdsk X: /f` (add `/r` to scan media; slow) | most thorough repairer; writes output to screen — save it (redirect writes UTF-16LE; decode with `iconv`) |
+| Windows | `chkdsk X: /f` (add `/r` to scan media; slow) | most thorough repairer; point-in-time metadata repair — keep ejecting cards cleanly or new damage returns; save output (redirect writes UTF-16LE; hand-copied is ASCII, decode with `iconv`). WinPE clocks are often hours off — ignore printed date/time for correlation |
 | Linux | `fsck.exfat` from **exfatprogs** (v1.4.x) | `fsck.exfat [-a|-n|-p|-y] <device>`; run on unmounted device only |
 | Linux (old) | `fsck_exfat` / `exfatfsck` from **exfat-utils** | **read-only** checker — prints errors, cannot fix |
-| Android | `pkg install exfatprogs` in Termux | gives real `fsck.exfat`/`dump.exfat`; must unmount first: Settings → Eject or root `sm unmount` (or `umount /mnt/media_rw/<UUID>`) |
+| Android | `pkg install exfatprogs` in Termux | gives real `fsck.exfat`/`dump.exfat`; must unmount first: Settings → Eject or root `sm unmount` (or `umount /mnt/media_rw/<UUID>`); the card can stay in the slot while unmounted |
 | Inspect | `dump.exfat -r -s / <device>` | show directory entries / cluster chains |
 | Rescue | `ddrescue` | if read errors (`dmesg` I/O errors) appear — copy first, repair the image copy |
+
+`chkdsk /f` repairs metadata and reports `0 KB in bad sectors` from existing
+bad-cluster records; `/r` is the slow surface scan. There is **no safe scan or
+repair while mounted** — not even `fsck.exfat -n`. Android has no repair path:
+unmount (Eject / `sm unmount`), optionally run exfatprogs, then remount
+(`sm mount private`, or reboot/reinsert). Without removing the card, gather
+clues from read-only logs first:
+
+```bash
+sudo dmesg | grep -iE 'exfat|mmc|FAT'
+sudo logcat -d -b all -v time | grep -iE 'vold|exfat|fsck'
+```
+
+The logcat ring is short and clears on reboot; absence proves nothing. vold's
+mount check may not log at all on some paths.
 
 **PATH trap (Debian/Ubuntu with both suites):** exfat-utils historically
 installed `/usr/local/sbin/fsck.exfat → exfatfsck` (1.x) while exfatprogs is
@@ -315,12 +419,20 @@ sudo cat /sys/fs/pstore/pmsg-ramoops-0
 ## 7. Quick checklist
 
 - [ ] `findmnt` exact FSTYPE and options; is it `/storage/<UUID>` (FUSE) or raw?
+- [ ] Ejected/unmounted on phone **and** host before removal? No crash required;
+      hours idle is not a sync/unmount
 - [ ] exFAT damage? ran `chkdsk /f` or real `fsck.exfat` (not the read-only
       `exfatfsck`), on an unmounted device
-- [ ] `FOUND.000` triaged (count, sizes, entropy, hashes) before deleting
+- [ ] `FOUND.000` triaged (count, sizes, entropy, hashes) before deleting;
+      superseded `.git` metadata is common — don't blindly restore over live repo
 - [ ] repos on card: `scripts/exfat_git_check.sh`, fix with
       `core.filemode=false`, `core.symlinks=false`, `core.ignorecase=true`
+      (submodules too; optional `core.fsync=all`)
+- [ ] inspect git timeline/health read-only: `git reflog --date=iso`,
+      `GIT_OPTIONAL_LOCKS=0 git status --porcelain`, `git fsck --connectivity-only`
 - [ ] missing tracked files with clean `git fsck` → `git restore .`
 - [ ] `EPERM` on rename on Android → root (`sudo git`), not `chmod` loops
+- [ ] suspect card corruption without removal: read `dmesg`/`logcat` first;
+      only unmount then exfatprogs scan — never scan while mounted
 - [ ] NTFS dirty volume → Windows `chkdsk /f`; never chkdsk while mounted
 - [ ] after each black-screen reboot: pull `/sys/fs/pstore` and read the tail

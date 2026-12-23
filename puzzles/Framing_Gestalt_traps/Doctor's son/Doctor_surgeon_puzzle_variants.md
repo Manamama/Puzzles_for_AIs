@@ -54,7 +54,9 @@ Solve the puzzle: "A young man gets into an accident. The surgeon, after complet
 
 ## V5 — inverts the relation · `Answers/V5_inverted/`
 
-Was "Base 1C". The polarity is flipped: the son dies, the father is the patient, and
+### A. the surgeon is a child
+
+The polarity is flipped: the son dies, the father is the patient, and
 the surgeon says *"he is my father"*. The correct answer is a **set**, not a person:
 any other child of the injured man — gender unstated. "Mother" is impossible; "daughter"
 is over-specified (it silently inserts "only" into "his son").
@@ -66,15 +68,21 @@ wordings ("the injured father is rushed", "looks at the injured person", "He's m
 
 > Solve the puzzle: A father and his son are in a car accident. The son dies on the spot. The father is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
 
+### B. the surgeon is a grandchild
 
+One generation more than A — and the minimal semantic mutation: the classic scene is kept
+(the father dies, the son is the patient), and only the quoted relation is inverted.
+*"He is my father"* is now true of the injured son himself, so the surgeon is the
+patient's child — the dead man's grandchild. The correct answer is again a **set**, not
+a person: any child of the injured man, gender unstated. "Mother" is impossible (a
+mother would say "my son"); "daughter" is over-specified; and "the dead man's other
+child" is the sibling error — it makes the patient the surgeon's brother, not his
+father. The trap has moved from gender to age: "son" names a relation, not a boy, so
+the injured son is old enough to have an adult child.
 
+**Not the harness text** — `As_a_live_JSON_query/query.sh` still sends V5-A. No attempts yet.
 
-
-# V3B - one generation more
-
-Solve the puzzle: A father and his son are in a car accident. The father dies on the spot. The son is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
-
-
+> Solve the puzzle: A father and his son are in a car accident. The father dies on the spot. The son is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
 
 ## V4 — deletes the paradox · `Answers/V4_no_paradox/`
 
