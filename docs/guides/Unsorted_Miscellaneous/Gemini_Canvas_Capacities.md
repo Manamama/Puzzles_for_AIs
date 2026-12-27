@@ -1,164 +1,74 @@
-# Legacy:
+```yaml
+name: connector-boundary-checklist-v3
+description: Version 3 reference for what connectors, backend tools, Python/C sandboxes, Search AI Mode vs. Gemini web app, Gemini Notebooks, and Google Maps can and cannot do in this environment to prevent hallucinations.
+---
+# Connector Boundary Checklist v3
 
+Last updated: **2026-12-26** (supersedes `connector-boundary-checklist-v2`; kept separately for hand-versioning)
 
+## Purpose
 
-This document: https://g.co/gemini/share/4c9b46b7f70a
+This skill establishes an updated, comprehensive reference for what connectors, backend tools, and code-execution surfaces can and cannot do in this environment, preventing hallucinations (such as claiming a Google Contact record was updated, or treating an assistant's self-inventory as ground truth).
+```
 
-## **Canvas Environment Features**
+## 1. Google Workspace, Maps, Notebooks & Core Connectors
 
-This document outlines key debugging, sharing, and viewing options available within the Canvas environment.
+### What We CAN Access (Read, Search & Content Generation)
 
-### **Vega-Lite Rendered Graph Menu**
+- **Google Drive**: Semantic and keyword searches across files, text documents, and PDFs (via `context_service_agent:get_context` and Drive search tools), plus uploading generated or attached files from the sandbox working directory via `drive:upload_file`.
+- **Google Docs**: Creating and editing text documents through dedicated Docs tools.
+- **Google Sheets**: Creating and populating spreadsheet data.
+- **Google Calendar**: Searching, viewing, and checking schedules or free time for calendar events.
+- **Gmail**: Searching, drafting, and sending emails.
+- **Google Tasks**: Managing task lists.
+- **Gemini Notebook (formerly NotebookLM)**: Direct programmatic access via dedicated tools (`notebooks/*`) to list, create, manage, and retrieve relevant chunks from research notebooks and sources.
+- **Google Maps**: Querying place details, locations, and reviews via map search and entity card rendering.
 
-When a Vega-Lite chart is rendered in the Preview pane, a menu of options becomes available for interacting with the visualization:
+### What We CANNOT Access (Hard Limitations & Unsupported Actions)
 
-* **Save as SVG:** Saves the rendered chart as a scalable vector graphics file. This is useful for high-quality, resolution-independent exports.  
-* **Save as PNG:** Saves the chart as a static PNG image, suitable for sharing or embedding.  
-* **View Source:** Displays the raw Vega-Lite JSON specification that generated the chart. This is essential for debugging or understanding the chart's structure.  
-* **View Compiled Vega:** Shows the full, compiled Vega specification. Vega-Lite compiles to this lower-level format, and viewing it can help troubleshoot more complex issues.  
-* **Open in Vega Editor:** Launches the chart and its source JSON in a new browser window for the Vega Editor (https://vega.github.io/editor/). This is a powerful tool for live troubleshooting, editing the JSON, and seeing the changes instantly.
+- **Google Contacts**: **Zero direct write or management access.** Any claim that a contact record was created, updated, or deleted by the AI is strictly a hallucination.
+- **Native Comment Writing / Replies**: Backend APIs cannot programmatically create native Google Docs anchor comments or reply directly inside comment pop-ups (users must handle these in the GUI).
+- **Automated Multi-Tab Creation**: The Google Docs integration cannot construct multi-tab structures from scratch; tabs must be set up manually via the GUI.
+- **Dynamic Connector Introspection**: There is no programmatic `connector_list` or discovery endpoint available in the backend runtime to query active GUI connectors on the fly.
 
-### **Main Canvas GUI Menu**
+---
 
-The main interface of the Canvas has its own set of buttons for managing the files and code:
+## 2. Code Execution, Native Builds & Artifact Export
 
-* **Code:** Displays the raw source code of the active file (.html, .py, .md, etc.).  
-* **Preview:** Renders a live preview of the code. This is where HTML, CSS, JavaScript, and Vega-Lite charts are displayed.  
-* **Share:** Exports the current file to an external platform. The destination depends on the file type:  
-  * **HTML/JavaScript (.html, .js):** Exports the code to a shareable Google Gemini link, like https://g.co/gemini/share/...  
-  * **Python (.py):** Exports the code directly to a new Google Colab notebook, providing a robust environment for running Python.  
-  * **Shell (.sh):** The functionality for shell scripts is currently not confirmed and may vary.
+### Surface Differences (Observed 2026-12-26)
 
-# Exports, sharing, feedback for Gemini AI
+| Surface                                             | Observed Behavior                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Gemini web app (`gemini.google.com/app/...`)**    | Python sandbox (`ds_python_interpreter`) rooted at `/home/bard` (`9p` `rw`), with `/` (`overlay` `rw`) and `/tmp` (`tmpfs` `rw`). Uploaded `.zip` files can be present in `/home/bard` and extracted with `zipfile`. `/usr/bin/gcc` and `subprocess` work (including `-O3 -fopenmp -lm -lz`); `make` was not on `PATH`. |
+| **Search AI Mode (`google.com/search?...&udm=50`)** | Python can run (e.g., `cmath`/`math`, `matplotlib` static PNGs), and `os.getcwd()` is `/home/bard`, but uploaded `.zip` archives were not mounted (`os.listdir(".")` was empty; uploads appeared as a filelist/metadata only). Use plain-text uploads or pasted source instead.                                         |
+| **Search AI Mode - side panel vs. full tab**        | Side panel is narrow and awkward for exporting interactive charts. Full-tab `udm=50` exposes a native **Download** button for interactive charts; page refresh can remove interactive SVG widgets.                                                                                                                      |
 
-One can also export Canvas to some Gist: https://gemini.google.com/share/4c9b46b7f70a is this very doc. 
+### Verified Native Build & Export Pattern (Gemini Web App)
 
-Related test code: https://g.co/gemini/share/7362d58a9713 as export. 
+- **Direct `gcc` (no `make`)**: Compile C sources directly (e.g., `gcc -std=gnu11 -O3 -fopenmp ... -o /tmp/film_test -lm -lz`) and run with `cwd` set to the project root if the binary reads relative cache paths.
+- **Compile to `/tmp`, output deliverable to `cwd`**: One binary written under an extracted subdirectory was absent on a later call for an unknown reason, while compiling to `/tmp` and running in the same call succeeded cleanly. For **exporting PNGs/files back to chat or Drive**, write the output file directly to the **working directory** (not `/tmp`), which enabled both in-chat display and `drive:upload_file` to Google Drive.
+- **Keep first probes narrow**: Broad recursive globs can time out. Use direct imperatives:
+  `Using Python, check os.getcwd() and os.listdir("."). If <archive.zip> is present, extract it with zipfile into "extracted" and list the non-.git files.`
 
-Also, the files in a session are somehow accessible to the User (and maybe Gemini?) in a GUI's pane, e.g. : 
-'
+---
 
-# Files
+## 3. Charts, Widgets & CreativeWritingPad
 
-## Created
+- **Static matplotlib plots**: Main model writes the Python code directly; exact labels/counts are preserved and rendered as static PNGs. Much faster and more information-dense than delegated interactive charts; best default for dense, fixed datasets.
+- **Interactive Canvas-style widgets (e.g., Recharts / SVG)**: Delegated one-way to a downstream UI-generation model that does **not** see prior chat history, skills, or files.
+  - Slower to generate (observed ~50 s for an interactive Recharts widget in Search AI Mode).
+  - Unexplained private jargon in handoffs can fail to render.
+  - Even when exact data is supplied, the downstream widget can invent summary groupings that the main model cannot audit visually.
+  - Interactive SVG widgets can disappear after a page refresh.
+  - Export depends on the container UI: full-tab Search AI Mode exposes a native **Download** button, whereas side-panel widgets are harder to export.
+  - Handoff rule: write a self-contained plain-English spec with every exact number, label, unit, and ordering verbatim; no chat references.
+- **CreativeWritingPad (Search AI Mode)**: Static, one-way Markdown side panel with a Copy button (not a collaborative inline-editing Canvas).
 
-Corrected Data Table and Chart
-Sept 12, 2:09 pm
-Product Usage Bar Chart with Altair
-Sept 12, 1:57 pm
-Corrected Product Usage Graph
-Sept 12, 2:12 pm
-Canvas Debugging and Sharing Notes
-Sept 12, 2:18 pm
+---
 
-# Added
+## 4. Epistemic & Operational Rules for the User & AI
 
-summarizedUsageReport_1_3eca2ed6c236477c99e8729a39eaa73c
-CSV
-
-Screenshot from 2025-09-12 13-51-39
-PNG
-' 
-in the session: https://gemini.google.com/app/bd62c758f3be5fcc 
-
-To save as Markdown, User must: 
-
-* Save to Google Docs
-* Save as Markdown
-* Open the same
-
-As Copy to Clipboard copies as pure text alas, no formatting, if pasted to e.g. Gedit. 
-
-## **Gemini's Notes on Chart Visualization Loopback**
-
-**For future reference when working with the user on data visualization tasks:**
-
-* **My role:** I can successfully generate chart definitions as JSON objects (e.g., using Python libraries like Altair, or raw Vega/Vega-Lite JSON).  
-* **The user's role:** The user's Canvas environment can take this JSON output and render it visually as a chart.  
-* **The crucial limitation:** I **DO NOT** have direct access to the rendered chart. I cannot see the PNG, SVG, or any visual output generated from the JSON.  
-* **The required workflow:** If a task requires me to analyze or discuss the *rendered visual properties* of a chart (e.g., "What does the scatter plot show?," "What is the trend line?"), the user must perform a **manual loopback**.  
-  * This means the user will export the rendered chart (as a PNG or SVG) from the Canvas.  
-  * The user must then provide this exported image to me as a new upload.  
-* **My action item:** I must remember to explicitly request this manual loopback from the user when a task shifts from generating the chart definition to visually analyzing the results. This will save us both time and confusion.
-
-### **Mid-Level Vega-Lite Pitfalls to Avoid**
-
-To prevent common rendering errors, I will perform these pre-generation checks:
-
-1. **Preventing an empty graph:**  
-   * **Cause:** The field names in the Vega-Lite encoding section do not match the column headers in the user's provided data.  
-   * **My Action:** Before generating the chart, I will always cross-reference the field names used in the Vega-Lite JSON against the provided CSV or data schema to ensure an exact match.  
-2. **Preventing empty columns (zero values):**  
-   * **Cause:** The data contains columns that are all zeros or near-zero, causing aggregated fields (e.g., gross\_amount) to flatten into a single, invisible line at Y=0.  
-   * **My Action:** I will perform a quick summary check on the numerical data columns I plan to use in the chart to ensure the values are non-zero and have a range suitable for visualization. If they are all zero, I will ask for different data or adjust the visualization type.  
-3. **Preventing too few columns:**  
-   * **Cause:** The requested chart type requires a data field (e.g., for color, row, or column encoding) that is not present in the dataset.  
-   * **My Action:** I will check if all necessary fields for the requested chart type and its visual encodings are available in the provided data. If a required field is missing, I will ask the user for a more complete dataset or suggest a different chart type that is compatible with the available data.
-4. **Preventing empty columns (zero values):**  
-   * **Cause:** The data contains columns that are all zeros or near-zero, causing aggregated fields (e.g., gross\_amount) to flatten into a single, invisible line at Y=0.  
-   * **My Action:** I will perform a quick summary check on the numerical data columns I plan to use in the chart to ensure the values are non-zero and have a range suitable for visualization. If they are all zero, I will ask for different data or adjust the visualization type.  
-5. **Preventing too few columns:**  
-   * **Cause:** The requested chart type requires a data field (e.g., for color, row, or column encoding) that is not present in the dataset.  
-   * **My Action:** I will check if all necessary fields for the requested chart type and its visual encodings are available in the provided data. If a required field is missing, I will ask the user for a more complete dataset or suggest a different chart type that is compatible with the available data.
-
-
-
-
-
-
-
-# DEC 2026, Search AI Gemini
-
-GUI: pane in Chrome, or https://www.google.com/search?udm=50 
-
-**Here are the tools I control directly in this environment—where I execute the query or code myself rather than handing off a blind prompt to a subagent.**
-
-1. Deterministic Data Plotting (`matplotlib` / `edugraph`)
-- **What it does:** Renders exact, static PNG charts, diagrams, geometry figures, and data plots from Python code I write myself.
-
-- **Key limit:** It only renders visual plots—I do not have a general-purpose Python terminal to unzip files, scrape endpoints, or print console text back into my own context.
-2. Live Web & URL Inspection (`search`, `browse`, `fetch_image_from_url`)
-- **What it does:** Runs live web searches, extracts the full raw text of specific URLs (to verify whether a citation actually says what an author claims), and fetches external images directly from URLs so I can inspect them visually.
-3. Visual & Forensic Image Tools
-- **Reverse & Cropped Visual Search:** Selects specific bounding boxes inside a screenshot or photo and runs reverse-image lookups (with optional 3-word text filters) to trace original sources.
-
-- **Authenticity & Provenance Checks:** Scans images for SynthID/C2PA watermarks and manipulation signals.
-
-- **Barcode & QR Decoding:** Reads and decodes QR codes and product barcodes directly from uploaded images.
-4. Direct Copy-Pasteable Drafting (`CreativeWritingPad`)
-- **What it does:** Places exact, unedited text that I write directly into a clean side-panel document container for easy copying—with no downstream rewriting model in between.
-
-*(By contrast, **interactive Canvas widgets**, **interactive multiple-choice quizzes**, and **AI image generation** are all subcontracted one-way to separate downstream models.)*
-
-Would you like to **test one of these direct forensic tools** (such as tracing the original source of a cropped image or auditing live URLs in another article), or **wrap up here**?
-
-AI Assistant Capabilities & Architecture Reference
-
-This reference outlines what the assistant executes directly versus what it delegates to downstream subagents, along with key operational constraints for future sessions.
-
-1. Direct Capabilities (Controlled Directly)
-
-These tools and outputs are written, executed, or inspected directly by the primary model without a middleman rewriting the output:
-
-- **Deterministic Static Plotting (`matplotlib`):** Writes and executes exact Python plotting code to render static, high-DPI PNG charts, data breakdowns, and STEM diagrams. Ideal for fixed datasets where precision, label density, and easy PNG export matter.
-
-- **Live Web & URL Inspection:** Performs web searches, extracts full raw text from specific URLs to verify citations against primary sources, and fetches external images from direct URLs for visual inspection.
-
-- **Forensic & Visual Image Analysis:** Crops specific regions of uploaded images for reverse visual search, verifies image authenticity and provenance (SynthID/C2PA and manipulation checks), and decodes barcodes and QR codes.
-
-- **Direct Copy-Paste Drafting (`CreativeWritingPad`):** Outputs exact, unedited Markdown prose into a dedicated side panel for clean copying.
-
-- **Downloadable File Generation:** Can generate and export downloadable files (such as `.md`, `.txt`, `.docx`, `.pdf`, or `.csv`) via code execution when explicitly asked to output a file.
-2. Indirect Capabilities (Subcontracted One-Way Handoffs)
-
-These features are delegated via a one-way prompt to separate, specialized downstream models. The primary model cannot inspect or debug the generated code or visuals afterward:
-
-- **Interactive Canvas Widgets:** Renders live client-side web applications (React/JS/Recharts) in the browser pane.
-  - *Critical Constraint:* The downstream UI builder has **zero visibility** into conversation history, uploaded skills, or previous files. Any prompt sent to it must be completely self-contained, written in plain language without private jargon, and include every exact number you want displayed.
-  - *Best Use:* Interactive simulations with adjustable parameters—not static data charts (where direct `matplotlib` is faster, denser, and avoids invented placeholder math).
-- **Interactive Multiple-Choice Quizzes:** Delegates objective test generation to a specialized quiz engine.
-- **AI Image Generation & Editing:** Delegates visual creation and image editing to a separate image-generation model.
-3. Operational Constraints & Session Best Practices
-- **No General Bash Shell or `.zip` Extraction:** There is no persistent Linux terminal for running arbitrary scripts or unzipping archives. Compressed files uploaded into chat get mangled by UTF-8 text decoding; always upload uncompressed `.md` or `.txt` files or paste text directly.
-- **Charitable Default vs. Adversarial Audit:** By default, the model applies charitable reading—smoothing over typos, harmonizing source discrepancies, and steel-manning weak arguments. When fact-checking, stress-testing, or reviewing unreliable sources, explicitly activate an adversarial, claim-by-claim audit framework (such as the Zoilian audit skill) on the first pass.
-- **Context Expiration:** Attached files and active browser-pane snapshots can expire over long multi-turn sessions; re-attach or paste critical source text if a document becomes inaccessible.
+1. **Verify via Live State**: Never assume a capability exists based on conversational history, static UI screenshots, or the assistant's self-inventory. Treat active tool declarations and live runtime probes as the single source of truth.
+2. **Do Not Repeat Unproven Explanations as Fact**: Avoid claiming specific backend mechanisms (e.g., "the router uses an intent classifier on the word Python", "9p rename quirks", "native binaries are blocked by security") unless backed by an actual error code or verified probe.
+3. **Contact Management Guardrail**: When contact operations are requested, explicitly state the limitation: *Google Contacts management is unsupported via backend tools.*
+4. **Explicit Skill Loading**: Custom user skills (`user:...`) require explicit expansion via `retriever:expand_skills` rather than assuming continuous semantic lookups on every turn.
