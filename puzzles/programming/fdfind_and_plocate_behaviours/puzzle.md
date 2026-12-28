@@ -7,10 +7,10 @@ The following terminal transcript is reproduced verbatim from an ordinary Ubuntu
 The respondent may rely upon the normal documented behaviour and default configuration of Ubuntu, `plocate`, `updatedb`, and `fdfind`, together with ordinary Unix filesystem behaviour and architecture. The respondent should identify any such assumptions that are material to the conclusion.
 
 ```
-user@above-hp2-silver:/media/user/HP_P7_Data$ file /home/user/.local/bin/fd
+user$ file /home/user/.local/bin/fd
 /home/user/.local/bin/fd: symbolic link to /usr/bin/fdfind
 
-user@above-hp2-silver:/media/user/HP_P7_Data$ ll /media/user/HP_P7_Data/Temp/.cache/modelscope/hub/iic
+user$ ll /media/user/HP_P7_Data/Temp/.cache/modelscope/hub/iic
 total 28
 drwxrwxrwx 1 root root 4096 Jun 29 11:34 ./
 drwxrwxrwx 1 root root 4096 May 19 17:34 ../
@@ -21,14 +21,14 @@ drwxrwxrwx 1 root root 4096 Jun  1 14:30 speech_eres2netv2_sv_zh-cn_16k-common/
 drwxrwxrwx 1 root root 4096 Jun 29 11:34 speech_fsmn_vad_zh-cn-16k-common-pytorch/
 drwxrwxrwx 1 root root 4096 Jun 29 11:34 speech_paraformer-large-vad-punc_asr_nat-en-16k-common-vocab10020/
 
-user@above-hp2-silver:/media/user/HP_P7_Data$ time updatedb
+user$ time updatedb
     Elapsed (wall clock) time (h:mm:ss or m:ss): 0:21.63
     Exit status: 0
 
-user@above-hp2-silver:/media/user/HP_P7_Data$ date
+user$ date
 Mon 29 Jun 2026 11:42:39 CEST
 
-user@above-hp2-silver:/media/user/HP_P7_Data$ fd --version
+user$ fd --version
 fdfind 9.0.0
 ```
 
