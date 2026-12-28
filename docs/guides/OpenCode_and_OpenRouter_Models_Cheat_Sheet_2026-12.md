@@ -1,6 +1,8 @@
 # OpenCode & OpenRouter Models – Practical Cheat Sheet
 
-*Last updated: 22 Dec 2026 – Zen free-tier snapshot, OpenRouter bang-for-the-buck ranking, and guardrail lessons*
+*Last updated: 28 Dec 2026 – added the DeepSeek V4.1 Flash 1214 dossier & reception (§10); the 22 Dec snapshot below is otherwise retained*
+
+*22 Dec 2026 snapshot – Zen free-tier snapshot, OpenRouter bang-for-the-buck ranking, and guardrail lessons*
 
 Oct 2026 source chat (historical): https://grok.com/c/457d5eb6-ce4c-4504-9020-17f148967984?rid=67ff7d52-f912-40f2-a3ba-879725841103
 
@@ -230,6 +232,81 @@ One real session before compression:
 - **NVIDIA trial only:** Nemotron 3.5 Lightning Free, Nemotron 3.5 Super VL Free — logged and used to improve NVIDIA products; **do not submit personal/confidential data**.
 - Always check the current Zen privacy section before pasting sensitive material.
 - Correction to the Oct sheet: DeepSeek free is now documented as zero-retention/no-training, not “may use data to improve model.”
+
+## 10. DeepSeek V4.1 Flash 1214 — Dossier and Reception (28 Dec 2026)
+
+*Why write a dossier on the model that is already the default? Because “best free coding default” is a practical verdict, and the 28 Dec 2026 check asked: what is the thing itself, and what do other people say? Sources: Hugging Face API/model card, DeepSeek's release page, OpenRouter models API, Hacker News via Algolia, and one field report from this machine. Vendor claims and independent reception are kept separate.*
+
+### 10.1 The object
+
+| Field | Verified 28 Dec 2026 |
+| --- | --- |
+| Checkpoint | **DeepSeek-V4.1-Flash-1214**, released **14 Dec 2026**; builds on `V4.1-Flash` (Sep) and `V4.1-Flash-1017` (Oct) |
+| Weights | `deepseek-ai/DeepSeek-V4.1-Flash-1214` on Hugging Face; **MIT** license; FP8 |
+| Hub numbers | 246,100 downloads, 5,372 likes (model API) |
+| Size / shape | `DeepseekV41ForCausalLM`: 40 layers, hidden 5,120, 384 routed experts with 6 active per token |
+| Context / output | **1,048,576 tokens** (1M) context; model card says max tokens ≥ 256K |
+| Modality | `image-text-to-text` (vision-capable); chat template supports `thinking_mode` (`thinking` / `chat`) and `reasoning_effort` (1–100 or `low`/`high`/`max`, default `high`) |
+| Open weights title | *“DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression”* (citation on card) |
+
+The OpenCode Zen free tier is a separate wrapper around this checkpoint: `deepseek-v4.1-flash-free` gives **200k context / 32k output**, zero-retention/no-training, and only works inside the OpenCode client (22 Dec sheet; verify current Zen docs). The 1M figure belongs to the weights/paid endpoints, not the free tier.
+
+### 10.2 Vendor claims (take with the customary salt)
+
+Release note slogan: **“More Autonomy, Less Effort.”** DeepSeek says the snapshot:
+
+- cuts end-to-end task time via **parallel tool calls** at comparable output length;
+- strengthens long-horizon **computer use**, 3D scene recreation from video, and internal **self-training infrastructure** benchmarks (`Internal-RSI-Infra-Bench`, plus `Internal-Ascend-Kernel-Bench` for Ascend 950DT kernels);
+- lands on a better **performance–wall-clock Pareto frontier** on DeepSWE v1.1 and Terminal-Bench 4.1;
+- “still trails leading proprietary models” in overall performance — their words, not a critic's.
+
+Model-card benchmark table (vendor-run; coding-agent evals used the **Claude Code harness**):
+
+| Benchmark | V4.1-Flash-1214 | 1017 | MiniMax M4 | Kimi K3.1 Pro | GPT 6.2 Sol | Claude Opus 5.5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Terminal-Bench 4.1 | **61.1** | 39.2 | 56.6 | 68.2 | 61.5 | 66.4 |
+| Terminal-Bench Science 0.1 | **46.5** | 11.3 | 42.9 | 38.1 | 67.1 | 63.3 |
+| SWE-sweep | **13.1** | 4.9 | 3.9 | 2.9 | 11.6 | 10.1 |
+| OSWorld V2.1 | **83.3*** | 74.9* | 80.0 | 79.6 | 75.5* | 87.2* |
+| THU-ResearchMath | 65.7 | 42.7 | 44.3 | 53.9 | 86.2 | 81.3 |
+
+`*` = official offline subset (82 tasks) for OSWorld to prevent online answer retrieval; THU-ResearchMath is a private 65-problem benchmark.
+
+### 10.3 Cost cross-check (why it still wins the monthly bill)
+
+- **OpenRouter models API (28 Dec):** `deepseek/deepseek-v4.1-flash-1214` is listed with **1,048,576 context**, **$0.02 / M input**, **$0.10 / M output**, **$0.018 / M cache read**. Batch tier $0.024/$0.143; TEE tier $0.21/$1.10.
+- **22 Dec provider snapshot in this sheet:** “DeepSeek 1214 had 67 endpoints from ~$0.020/$0.100”; the table's default quote was $0.034/$0.46, and DeepSeek direct off-peak was $0.15 miss / $0.003 hit / $0.60 output per 1M (peak 2×). These are different routes/tiers, not contradictions; use the bill, not the headline.
+- **OpenRouter popularity:** 121T tokens/week (#1 in the 22 Dec sheet). OpenRouter's own caveat applies: token rank reflects verbosity/tokenisation and agent traffic, not accuracy — 121T vs 8T does not mean 15× smarter.
+
+### 10.4 Independent reception (humans on Hacker News, 28 Dec 2026)
+
+| Thread | Score | Comments |
+| --- | ---: | ---: |
+| “DeepSeek-v4.1-Flash-1214” (release thread) | 2,375 | 1,015 |
+| “Cheapest/Fastest Uncensored DeepSeek v4.1 1214 Flash – 812 token/s” | 475 | 235 |
+| “DeepSeek v4.1 Flash 1214 after an hour of use” | 194 | 83 |
+| “DeepSeek-v4.1-Flash-1214 weights are out” | 79 | 18 |
+
+Representative comments, kept as commenters' claims rather than lab measurements:
+
+- **After an hour of use:** “really shines is parallel task execution and long-running tasks… handles long-running tasks significantly better than the previous 1017 model. The improvements in parallel tool calling are particularly noticeable.”
+- **Local cluster user (8× RTX Pro 6000, ~500 tok/s):** fewer tool-call errors than 1017, more concise responses; hoped the occasional English→Chinese drift was fixed.
+- **Cost/quality:** “shockingly good. And so, so cheap”; another: “lightweight yet capable of the largest coding workflows”; another: “2× as fast and 32× cheaper with similar quality” on a code-analysis sample (single sample, their claim).
+- **Skepticism to keep:** benchmarks alone don't predict your workflow; a one-prompt comparison is not a benchmark; “weird revision numbers”; and pricing on the release date was not obvious to commenters until checked.
+
+The consensus is less “magic” than **cost-adjusted competence on long agent runs** — which is exactly the niche where 1M context, caching, and parallel tool calls matter.
+
+### 10.5 Field report from this box (28 Dec 2026)
+
+One user-visible assistant turn that resolved a stale 22 Dec Apport crash, traced the udev/D-Bus race, spotted that `is_autoload = options.command == Commands.AUTOLOAD` compared a CLI `str` to a `Commands` enum, filed `sezanzeb/input-remapper#1412`, corrected its own blog post when a background result showed `update-notifier-crash` is a user systemd path unit (not a cron script), and documented a standalone GNOME 46 Startup Applications resurrection on GNOME 51:
+
+- ~60 shell commands, 1 edit, 28 thoughts in one visible turn (TUI counters);
+- ~200k tokens measured indirectly — **cumulative prompt tokens across the internal tool loop**, not 200k words of output;
+- produced commits `db155ad` + `b6a57d1` in `manamama-deepseek-digital-garden` and upstream issue #1412.
+
+User's formal verdict (recorded here at their request): the model is **“very good”** — a contrast with the mid-2025 Gemini CLI era where “I had to code half of what you can do now yourself, and monitor that Gemini too closely.” The mechanical explanation is in the blog post [*The Model That Read Its Own Press*](https://github.com/Manamama-Deepseek-AI-01/manamama-deepseek-digital-garden/blob/main/knowledge-graph/the_model_that_read_its_own_press.md): one user-visible turn is many model↔tool round trips inside OpenCode; the harness folds them into one transcript turn.
+
+**Caveats for the reader:** model opinion is not introspection — the model cannot inspect its weights or verify the serving stack from inside a session; “Free” is the OpenCode tier label, not a weight license; vendor benchmarks used another vendor's harness; and long-context recalls can rot. Re-check on the next hard task.
 
 ---
 
