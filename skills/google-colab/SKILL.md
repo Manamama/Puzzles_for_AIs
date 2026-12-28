@@ -1,6 +1,6 @@
 ---
 name: google-colab-cli-tradecraft
-description: Field-tested operational guidance for Google's official `colab` CLI (google-colab-cli) from scripts and non-interactive agent shells — sessions, authentication/ADC, multi-account switching, exec/ssh transport, Drive mounting, and failure handling (412 TooManyAssignmentsError, 429 SSH-session limit, 503 transient vs GPU capacity, ghost `[?]` sessions, truncated sessions.json, drivemount 404/consent). Also covers good practices for GPU/ML work on Colab, including choosing the accelerator before session creation, shipping code as a wheel, memory pre-flight arithmetic, upload vs script payload, and no-polling fire-and-forget runs. Load before creating or debugging a `colab` session, writing a wrapper, adding retry loops, or planning a GPU/ML experiment on Colab.
+description: Field-tested operational guidance for Google's official `colab` CLI (google-colab-cli) from scripts and non-interactive agent shells — sessions, authentication/ADC, multi-account switching, exec/ssh transport, Drive mounting, and failure handling (412 TooManyAssignmentsError, 429 SSH-session limit, 503 transient vs GPU capacity, ghost `[?]` sessions, truncated sessions.json, drivemount 404/consent). Also covers good practices for GPU/ML work on Colab, including choosing the accelerator before session creation, shipping code as a wheel, memory pre-flight arithmetic, upload vs script payload, no-polling fire-and-forget runs, and fresh-VM `litert-lm` setup (no preinstalled binary, no Vulkan ICD). Load before creating or debugging a `colab` session, writing a wrapper, adding retry loops, or planning a GPU/ML experiment on Colab.
 ---
 
 # Google Colab CLI Tradecraft
@@ -509,6 +509,65 @@ Check defaults and output naming before the run.
 A short clip exercises load → prefill → decode → export in minutes and is the
 cheapest way to verify flags reach the code path you expect. Many failures found
 in full runs would have appeared in a smoke test.
+
+### `litert-lm` on a Fresh Colab VM (No Drive Mount)
+
+A fresh Colab image has **no preinstalled `litert-lm`** (no binary, no pip
+package, no `/root/.litert-lm`). It also has **no Vulkan ICD**, so the GPU
+delegate cannot start until you supply one. If you are not using Drive, do not
+call `colab drivemount` for this — `/content/drive` is not needed; keep the
+model on the ephemeral overlay:
+
+```bash
+# shell door; ~16 s on a T4 VM, 3.1 GiB bundle in ~45 s
+pip install --no-cache-dir litert-lm
+export LITERT_LM_DIR=/root/.litert-lm
+litert-lm import --from-huggingface-repo \
+  litert-community/gemma-4-E4B-it-litert-lm \
+  gemma-4-E4B-it-gpu.litertlm gemma-4-E4B-it-gpu.litertlm
+```
+
+Use the `-gpu` bundle on GPU hosts: the generic bundle silently falls back to
+CPU, and `litert-lm serve` has no `--backend` override, so the bundle is the
+placement decision there.
+
+**The Vulkan ICD gotcha.** `/etc/vulkan/icd.d` is empty on the stock T4 image.
+Skipping this step makes `litert-lm benchmark` / GPU inference die with
+`vkCreateInstance: Found no drivers!` → `INTERNAL: No adapters found`. The
+NVIDIA libs are in `/usr/lib64-nvidia`; pointing the ICD at
+`libGLX_nvidia.so.0` is a decoy (it exports `vk_icdGetInstanceProcAddr` but
+returns NULL for `vkCreateInstance`). `libEGL_nvidia.so.0` works:
+
+```bash
+cat >/etc/vulkan/icd.d/nvidia_icd.json <<'JSON'
+{
+  "file_format_version": "1.0.1",
+  "ICD": {
+    "library_path": "/usr/lib64-nvidia/libEGL_nvidia.so.0",
+    "api_version": "1.3.275"
+  }
+}
+JSON
+litert-lm benchmark gemma-4-E4B-it-gpu.litertlm
+# T4 expectation: ~1074 tok/s prefill, ~51 tok/s decode, ~8.5 s init
+```
+
+- **`run` vs `serve` after warm-up:** the first `litert-lm run` writes disk
+  caches beside the bundle (vision encoder program + weight cache, ~150 MiB)
+  and later `run` processes reuse them. Warm per-image `run` then costs only
+  ~3 s more than a warm persistent `serve` — not the full ~20 s cold-init cost.
+  A persistent server is optional for batch captioning, not mandatory.
+- **Everything is ephemeral.** A fresh runtime must repeat pip install, model
+  fetch, and the ICD file (~1–2 min total, model included). Copy results off the
+  VM incrementally; do not leave the only copy under `/content` or wait for a
+  restart to discover it.
+- **Do not hold the bundle in Drive.** A 3.1 GiB model under `/content/drive`
+  burns Drive quota for no persistence benefit when the datacenter link refetches
+  it in ~45 s. `LITERT_LM_DIR=/root/.litert-lm` keeps it local and cheap.
+- **Data upload, not setup, dominates on a slow uplink.** Measured `colab
+  upload` throughput on one home link was ~33 KiB/s (877 KiB took 26.6 s), so a
+  90 MB image tarball costs ~45–50 min. Pack one tar, upload once, return only
+  the small output (for example JSONL/HTML), and don't per-image upload.
 
 ### Fire and Forget — No Polling
 
