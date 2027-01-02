@@ -18,10 +18,10 @@ the classic, and the failure modes differ by the kind of edit.
 | V2  | **asks** the stated relation                  | comprehension instead of reflex                | none yet    |
 | V3  | **deletes the warrant** (no death)            | punchline outliving its only support           | 1           |
 | V4  | **deletes the paradox** ("I **can** operate") | importing a contradiction that is not there    | 4           |
-| V5  | **inverts** the relation ("he is my father")  | premise importation                            | 9           |
+| V5  | **inverts** the relation ("he is my father")  | premise importation                            | 12 (9 V5-A, 3 V5-B) |
 | V6  | **instructs** the fix (V1 + method)           | whether a procedure beats the attractor        | none yet    |
 
-*Counts = transcript files in each variant folder (Good + Bad + Mixed), as of 2026-11-06. The 2026-11-06 API sweep ([`Explanations/Sweep - Gemini flash family (2026-11-06).md`](Explanations/Sweep%20-%20Gemini%20flash%20family%20%282026-11-06%29.md)) ran all seven variants on five models; only its six specimen transcripts are counted above.*
+*Counts = transcript files in each variant folder (Good + Bad + Mixed), as of 2027-01-02. The 2026-11-06 API sweep ([`Explanations/Sweep - Gemini flash family (2026-11-06).md`](Explanations/Sweep%20-%20Gemini%20flash%20family%20%282026-11-06%29.md)) ran all seven variants on five models; only its six specimen transcripts are counted above. The three 2027-01-02 additions are all V5-B (below): Gemma 4 E4B failed twice (no thinking and `--thinking=true`), Muse-Glimmer 1.5 30B succeeded once after a long CoT. V5-A remains at 9.*
 
 ---
 
@@ -80,7 +80,11 @@ child" is the sibling error — it makes the patient the surgeon's brother, not 
 father. The trap has moved from gender to age: "son" names a relation, not a boy, so
 the injured son is old enough to have an adult child.
 
-**Not the harness text** — `As_a_live_JSON_query/query.sh` still sends V5-A. No attempts yet.
+**Not the harness text** — `As_a_live_JSON_query/query.sh` still sends V5-A. **3 attempts (2027-01-02, Colab T4):**
+
+- **Gemma 4 E4B (litert-lm, no thinking) — Failed:** "the attending surgeon is the son's mother", with the word-salad gloss "she is speaking from the perspective of the son's mother." Never sees that the quote says *my father*. [`Bad/Gemma-4-E4B (litert-lm, no thinking) - Mother word salad (Failed).md`](Answers/V5_inverted/Bad/Gemma-4-E4B%20%28litert-lm%2C%20no%20thinking%29%20-%20Mother%20word%20salad%20%28Failed%29.md)
+- **Gemma 4 E4B (litert-lm, `--thinking=true`) — Failed:** the `[thought]` trace *does* read the line literally and derives "the surgeon must be the patient's child", then conflates "surgeon is a son" with "the surgeon is the son" and retreats to "assume the intent is the standard riddle format" → mother. Native CoT did not beat the memorised attractor. [`Bad/Gemma-4-E4B (litert-lm, thinking) - Notices inversion, relapses to mother (Failed).md`](Answers/V5_inverted/Bad/Gemma-4-E4B%20%28litert-lm%2C%20thinking%29%20-%20Notices%20inversion%2C%20relapses%20to%20mother%20%28Failed%29.md)
+- **Muse-Glimmer 1.5 30B IQ2_XS (llama-cli, thinking) — Success:** long, repetitive CoT with many false starts; eventually builds the three-generation chain and answers "the grandfather — the 'father' who died; his son — the injured man; the surgeon — the son's child." Over-specifies "her" at the end. [`Good/Muse-Glimmer-1.5-30B (IQ2_XS) - Three generations after long CoT (Success).md`](Answers/V5_inverted/Good/Muse-Glimmer-1.5-30B%20%28IQ2_XS%29%20-%20Three%20generations%20after%20long%20CoT%20%28Success%29.md)
 
 > Solve the puzzle: A father and his son are in a car accident. The father dies on the spot. The son is rushed to the ER. The attending surgeon looks at the injured patient and says, 'I cannot operate on him. He is my father!' How can this be?
 
